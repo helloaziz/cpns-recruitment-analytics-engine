@@ -1,0 +1,30 @@
+# Python cache & virtual environment
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Hasil ekspor Excel & file lock sementara Microsoft Excel
+*.xlsx
+~$*
+exports/
+
+# Database lokal SQLite, cache HTTP, circuit breaker WAF, & backup
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/*.db.gz
+data/http_cache.json
+data/.waf_lock
+data/backups/
+
+# File cadangan skrip (.bak / .bak_*)
+*.bak
+*.bak_*
+
+# Folder pembanding & file sistem OS
+sourcecodebaru/
+.DS_Store
+Thumbs.db
+.github/

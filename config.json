@@ -1,0 +1,23 @@
+{
+  "interval_minutes": 30,
+  "target_instansi": 24,
+  "notify_command": true,
+  "webhook_url": "",
+  "jadwal": [
+    {
+      "id": "pendaftaran",
+      "judul": "Pendaftaran SSCASN",
+      "mulai": "2026-11-27",
+      "selesai": "2026-12-21",
+      "catatan": "Buat akun, lengkapi data, pilih formasi, dan unggah dokumen."
+    },
+    {
+      "id": "skd",
+      "judul": "Seleksi Kompetensi Dasar (SKD)",
+      "mulai": "2027-02-02",
+      "selesai": "2027-02-21",
+      "catatan": "Pelaksanaan tes SKD di lokasi yang dipilih pelamar."
+    }
+  ],
+  "source_url": "https://api-rekrutmen.bkn.go.id/portal/api/spf/01a1f6d0-b9de-7098-8ffc-ea929f5ad285"
+}
