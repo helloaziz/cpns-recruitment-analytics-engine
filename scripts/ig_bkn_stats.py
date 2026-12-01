@@ -75,14 +75,14 @@ def _find_dashboard_bottom_row(ws):
         if isinstance(anc, str):
             m = re.search(r"(\d+)$", anc)
             if m:
-                bottom = max(bottom, int(m.group(1)) + 23)
+                bottom = max(bottom, int(m.group(1)) + 18)
         elif anc is not None:
             to_obj = getattr(anc, "to", None)
             from_obj = getattr(anc, "_from", None)
             if to_obj is not None and hasattr(to_obj, "row"):
                 bottom = max(bottom, int(to_obj.row) + 1)
             elif from_obj is not None and hasattr(from_obj, "row"):
-                bottom = max(bottom, int(from_obj.row) + 24)
+                bottom = max(bottom, int(from_obj.row) + 19)
     return bottom
 
 
