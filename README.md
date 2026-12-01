@@ -8,7 +8,7 @@ Alat pemantau, penyaring, dan pengekspor data formasi **CPNS 2026 (SSCASN BKN)**
 * **Perlindungan Anti-Ban WAF:** Dilengkapi jeda acak (*jitter*), rotasi `User-Agent`, *cache* HTTP (`ETag` / `If-Modified-Since` -> `HTTP 304`), *cooldown* 30 menit, serta *circuit breaker* otomatis (`data/.waf_lock`) selama 3–4 jam jika terkena `HTTP 403`/`429`.
 * **Pelacakan Riwayat SQLite (`data/pemantau.db`):** Mencatat setiap *snapshot* pembaruan dari BKN, mendeteksi formasi baru (`+baru`), menonaktifkan formasi yang ditarik (`-dihapus`), dan memperbarui perubahan kuota/gaji secara otomatis.
 * **Ringkasan Instan di Terminal (`./cek_ringkasan.sh`):** Menampilkan rekap kuota per instansi, jabatan, dan wilayah dalam <0,1 detik langsung dari database lokal (`0 request` ke server BKN).
-* **Ekspor Excel Interaktif (`scripts/export_excel.py`):** Menghasilkan workbook `.xlsx` lengkap dengan tab `Dashboard` (KPI & grafik dinamis), `Semua Formasi`, tab **`Prioritas - <Wilayah>`** yang menyesuaikan input terminal, tab per instansi, penanda wilayah ambigu `Cek PDF`, serta pengarsipan otomatis file Excel lama ke `exports/archive/`.
+* **Ekspor Excel Interaktif (`scripts/export_excel.py`):** Menghasilkan workbook `.xlsx` lengkap dengan tab `Dashboard` (KPI & grafik dinamis), `Semua Formasi`, tab **`Prioritas - <Wilayah>`** yang menyesuaikan input terminal, tab per instansi, penanda wilayah ambigu `Cek PDF`, serta pengarsipan otomatis file Excel lama ke `exports/archive/`, serta tabel statistik pelamar nasional resmi IG BKN (`scripts/ig_bkn_stats.py`) di bagian bawah `Dashboard`.
 * **Dashboard Web Lokal (`web/`):** Antarmuka pencarian lokal berbasis `http.server` di `http://127.0.0.1:8080`.
 
 ## Struktur Proyek

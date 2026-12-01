@@ -2807,6 +2807,8 @@ def export_to_excel(out_path, rows, filter_summary, scrape_display, export_displ
         scrape_display,
         export_display,
     )
+    from ig_bkn_stats import append_ig_bkn_to_dashboard
+    append_ig_bkn_to_dashboard(wb)
     wb.save(out_path)
     return len(grouped), len(rows), len(wilayah_infos), len(jabatan_infos), priority_tab_name
 
