@@ -1,9 +1,12 @@
-"""Data statis update pelamar & submit resmi dari Instagram BKN (@bkngoidofficial)."""
+"""Data statis update pelamar resmi IG BKN & analisis rasio 3x kuota SKD ke SKB."""
 
+from copy import copy
 import re
 import sqlite3
 from pathlib import Path
+from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 IG_BKN_UPDATED_AT = "01 Desember 2026 Pukul 09.49 WIB"
 IG_BKN_TOTAL_PELAMAR = 297061
@@ -107,158 +110,468 @@ def _style_merged_range(ws, row, c1, c2, value=None, font=None, fill=None, borde
     return top_cell
 
 
+def _badge_style_for_ratio(ratio_val):
+    fill_green = PatternFill("solid", fgColor="DCFCE7")
+    font_green = Font(name="Calibri", size=10, bold=True, color="166534")
+    fill_amber = PatternFill("solid", fgColor="FEF3C7")
+    font_amber = Font(name="Calibri", size=10, bold=True, color="92400E")
+    fill_red = PatternFill("solid", fgColor="FEE2E2")
+    font_red = Font(name="Calibri", size=10, bold=True, color="991B1B")
+    if ratio_val is None or ratio_val <= 0:
+        return None, Font(name="Calibri", size=10, color="6B7280")
+    if ratio_val < 10:
+        return fill_green, font_green
+    if ratio_val <= 25:
+        return fill_amber, font_amber
+    return fill_red, font_red
+
+
+def _append_skb_analysis_to_formasi_sheets(wb):
+    """Tambahkan kolom Tiket SKB (3x), Rasio ke SKB, & Peluang SKD di semua sheet formasi."""
+    fill_green = PatternFill("solid", fgColor="DCFCE7")
+    font_green = Font(name="Calibri", size=10, bold=True, color="166534")
+    fill_amber = PatternFill("solid", fgColor="FEF3C7")
+    font_amber = Font(name="Calibri", size=10, bold=True, color="92400E")
+    fill_red = PatternFill("solid", fgColor="FEE2E2")
+    font_red = Font(name="Calibri", size=10, bold=True, color="991B1B")
+
+    for sheet_name in wb.sheetnames:
+        if sheet_name == "Dashboard":
+            continue
+        ws = wb[sheet_name]
+
+        header_row = None
+        last_col = 0
+        col_kuota = None
+        col_pelamar = None
+        col_rasio_kursi = None
+
+        for r in range(1, min(15, ws.max_row + 1)):
+            row_vals = {}
+            for c in range(1, ws.max_column + 1):
+                v = ws.cell(row=r, column=c).value
+                if isinstance(v, str) and v.strip():
+                    row_vals[c] = v.strip()
+            low_map = {c: txt.lower() for c, txt in row_vals.items()}
+            has_kuota = any(t in ("kuota", "jumlah formasi", "jumlah") for t in low_map.values())
+            has_inst_or_jab = any("jabatan" in t or "instansi" in t for t in low_map.values())
+            if has_kuota and has_inst_or_jab:
+                header_row = r
+                last_col = max(row_vals.keys())
+                for c, t in low_map.items():
+                    if t in ("kuota", "jumlah formasi", "jumlah") and col_kuota is None:
+                        col_kuota = c
+                    elif "jumlah pelamar" in t:
+                        col_pelamar = c
+                    elif t.startswith("rasio"):
+                        col_rasio_kursi = c
+                break
+
+        if not header_row or not col_kuota:
+            continue
+
+        # Hindari duplikasi jika fungsi dipanggil lebih dari sekali
+        existing_headers = [
+            str(ws.cell(row=header_row, column=c).value or "").strip()
+            for c in range(1, last_col + 1)
+        ]
+        if "Tiket SKB (3x)" in existing_headers:
+            continue
+
+        c_tiket = last_col + 1
+        c_rasio_skb = last_col + 2
+        c_peluang = last_col + 3
+
+        ref_th = ws.cell(row=header_row, column=last_col)
+        new_headers = [
+            (c_tiket, "Tiket SKB (3x)", 15),
+            (c_rasio_skb, "Rasio ke SKB (1 : X)", 18),
+            (c_peluang, "Peluang SKD (3x Kuota)", 22),
+        ]
+        for col_idx, title, width in new_headers:
+            cell = ws.cell(row=header_row, column=col_idx, value=title)
+            if ref_th.has_style:
+                cell.font = copy(ref_th.font)
+                cell.fill = copy(ref_th.fill)
+                cell.border = copy(ref_th.border)
+                cell.alignment = copy(ref_th.alignment)
+            ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+        kuota_let = get_column_letter(col_kuota)
+        tiket_let = get_column_letter(c_tiket)
+        pelamar_let = get_column_letter(col_pelamar) if col_pelamar else None
+        rasio_kursi_let = get_column_letter(col_rasio_kursi) if col_rasio_kursi else None
+        peluang_let = get_column_letter(c_peluang)
+
+        first_data_r = None
+        last_data_r = None
+
+        for r in range(header_row + 1, ws.max_row + 1):
+            row_texts = [
+                str(ws.cell(row=r, column=c).value or "").strip().upper()
+                for c in range(1, min(6, last_col + 1))
+            ]
+            is_total_row = any(t.startswith("TOTAL") for t in row_texts)
+            k_val = ws.cell(row=r, column=col_kuota).value
+            ref_td = ws.cell(row=r, column=last_col)
+
+            if is_total_row and first_data_r and last_data_r:
+                c1 = ws.cell(row=r, column=c_tiket, value=f"=SUM({tiket_let}{first_data_r}:{tiket_let}{last_data_r})")
+                c2 = ws.cell(row=r, column=c_rasio_skb, value="-")
+                c3 = ws.cell(row=r, column=c_peluang, value="-")
+                for idx_c, cell in enumerate((c1, c2, c3)):
+                    if ref_td.has_style:
+                        cell.font = copy(ref_td.font)
+                        cell.fill = copy(ref_td.fill)
+                        cell.border = copy(ref_td.border)
+                    cell.alignment = Alignment(horizontal="right" if idx_c == 0 else "center", vertical="center")
+                    if idx_c == 0:
+                        cell.number_format = "#,##0"
+                continue
+
+            if not isinstance(k_val, (int, float)) or k_val <= 0:
+                continue
+
+            if first_data_r is None:
+                first_data_r = r
+            last_data_r = r
+
+            c1 = ws.cell(row=r, column=c_tiket, value=f"={kuota_let}{r}*3")
+            if pelamar_let:
+                c2 = ws.cell(
+                    row=r,
+                    column=c_rasio_skb,
+                    value=f'=IF(ISNUMBER({pelamar_let}{r}), ROUND({pelamar_let}{r}/{tiket_let}{r}, 2), "-")',
+                )
+                rasio_expr = (
+                    f"{rasio_kursi_let}{r}"
+                    if rasio_kursi_let
+                    else f"({pelamar_let}{r}/{kuota_let}{r})"
+                )
+                peluang_formula = (
+                    f'=IF(ISNUMBER({pelamar_let}{r}), '
+                    f'IF({pelamar_let}{r}<={tiket_let}{r}, "AMAN (<= 3x Kuota)", '
+                    f'IF({rasio_expr}<10, "RENDAH", IF({rasio_expr}<=25, "SEDANG", "KETAT"))), '
+                    f'IF({kuota_let}{r}>=5, "LEBAR (>= 15 Tiket)", '
+                    f'IF({kuota_let}{r}>=2, "SEDANG (6-12 Tiket)", "KETAT (3 Tiket)")))'
+                )
+            else:
+                c2 = ws.cell(row=r, column=c_rasio_skb, value="-")
+                peluang_formula = (
+                    f'=IF({kuota_let}{r}>=5, "LEBAR (>= 15 Tiket)", '
+                    f'IF({kuota_let}{r}>=2, "SEDANG (6-12 Tiket)", "KETAT (3 Tiket)"))'
+                )
+            c3 = ws.cell(row=r, column=c_peluang, value=peluang_formula)
+
+            for cell in (c1, c2, c3):
+                if ref_td.has_style:
+                    cell.font = copy(ref_td.font)
+                    cell.fill = copy(ref_td.fill)
+                    cell.border = copy(ref_td.border)
+
+            c1.number_format = "#,##0"
+            c1.alignment = Alignment(horizontal="right", vertical="center")
+            c2.number_format = "0.00"
+            c2.alignment = Alignment(horizontal="center", vertical="center")
+            c3.alignment = Alignment(horizontal="center", vertical="center")
+
+            # Warna awal berdasarkan kuota (akan otomatis berubah via Conditional Formatting saat Jumlah Pelamar diisi)
+            if k_val >= 5:
+                c3.fill = fill_green
+                c3.font = font_green
+            elif k_val >= 2:
+                c3.fill = fill_amber
+                c3.font = font_amber
+            else:
+                c3.fill = fill_red
+                c3.font = font_red
+
+        # Pasang Conditional Formatting dinamis di kolom Peluang SKD
+        if first_data_r and last_data_r:
+            rng = f"{peluang_let}{first_data_r}:{peluang_let}{last_data_r}"
+            ws.conditional_formatting.add(
+                rng,
+                FormulaRule(
+                    formula=[
+                        f'OR(ISNUMBER(SEARCH("AMAN",{peluang_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("LEBAR",{peluang_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("RENDAH",{peluang_let}{first_data_r})))'
+                    ],
+                    fill=fill_green,
+                    font=font_green,
+                ),
+            )
+            ws.conditional_formatting.add(
+                rng,
+                FormulaRule(
+                    formula=[f'ISNUMBER(SEARCH("SEDANG",{peluang_let}{first_data_r}))'],
+                    fill=fill_amber,
+                    font=font_amber,
+                ),
+            )
+            ws.conditional_formatting.add(
+                rng,
+                FormulaRule(
+                    formula=[f'ISNUMBER(SEARCH("KETAT",{peluang_let}{first_data_r}))'],
+                    fill=fill_red,
+                    font=font_red,
+                ),
+            )
+
+        # Perluas AutoFilter agar mencakup 3 kolom baru
+        if ws.auto_filter and ws.auto_filter.ref:
+            m_af = re.match(r"^([A-Z]+)(\d+):([A-Z]+)(\d+)$", ws.auto_filter.ref)
+            if m_af:
+                ws.auto_filter.ref = f"{m_af.group(1)}{m_af.group(2)}:{peluang_let}{m_af.group(4)}"
+
+
 def append_ig_bkn_to_dashboard(wb):
-    if "Dashboard" not in wb.sheetnames:
-        return
-    ws = wb["Dashboard"]
-    kuota_map = _load_db_kuota_map()
+    if "Dashboard" in wb.sheetnames:
+        ws = wb["Dashboard"]
+        kuota_map = _load_db_kuota_map()
 
-    thin = Side(border_style="thin", color="D1D5DB")
-    border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
-    fill_navy = PatternFill("solid", fgColor="1E3A8A")
-    fill_sub = PatternFill("solid", fgColor="EFF6FF")
-    fill_zebra = PatternFill("solid", fgColor="F8FAFC")
-    fill_total = PatternFill("solid", fgColor="E2E8F0")
+        thin = Side(border_style="thin", color="D1D5DB")
+        sep_side = Side(border_style="medium", color="1E3A8A")
+        border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+        border_sep_left = Border(left=sep_side, right=thin, top=thin, bottom=thin)
 
-    font_banner = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    font_kpi_lbl = Font(name="Calibri", size=10, bold=True, color="1E3A8A")
-    font_kpi_val = Font(name="Calibri", size=11, bold=True, color="0F172A")
-    font_th = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    font_td = Font(name="Calibri", size=10, color="111827")
-    font_tot = Font(name="Calibri", size=10, bold=True, color="0F172A")
+        fill_navy = PatternFill("solid", fgColor="1E3A8A")
+        fill_navy_side = PatternFill("solid", fgColor="0F172A")
+        fill_sub = PatternFill("solid", fgColor="EFF6FF")
+        fill_sub_side = PatternFill("solid", fgColor="F1F5F9")
+        fill_zebra = PatternFill("solid", fgColor="F8FAFC")
+        fill_total = PatternFill("solid", fgColor="E2E8F0")
 
-    # Mulai tepat di bawah seluruh grafik Dashboard agar tidak bertumpuk
-    start_row = _find_dashboard_bottom_row(ws) + 2
+        font_banner = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        font_kpi_lbl = Font(name="Calibri", size=10, bold=True, color="1E3A8A")
+        font_kpi_val = Font(name="Calibri", size=11, bold=True, color="0F172A")
+        font_th = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        font_td = Font(name="Calibri", size=10, color="111827")
+        font_tot = Font(name="Calibri", size=10, bold=True, color="0F172A")
 
-    # 1. Banner Judul Seksi IG BKN (sejajar B..P dengan tabel Dashboard di atasnya)
-    ws.row_dimensions[start_row].height = 26
-    _style_merged_range(
-        ws,
-        start_row,
-        2,
-        16,
-        value=f"UPDATE PELAMAR NASIONAL RESMI IG BKN (@bkngoidofficial) — Data hingga {IG_BKN_UPDATED_AT}",
-        font=font_banner,
-        fill=fill_navy,
-        alignment=Alignment(horizontal="left", vertical="center", indent=1),
-    )
+        # Tepat 1 baris kosong di bawah grafik Dashboard
+        start_row = _find_dashboard_bottom_row(ws) + 2
+        kpi_row = start_row + 1
+        th_row = start_row + 3
+        first_data_row = th_row + 1
+        last_data_row = first_data_row + len(IG_BKN_INSTANSI_STATS) - 1
+        tot_row = last_data_row + 1
 
-    # 2. Kartu Ringkasan Nasional (B..F, G..K, L..P)
-    kpi_row = start_row + 1
-    ws.row_dimensions[kpi_row].height = 24
-    kpis = [
-        (2, 6, f"Total Pelamar Nasional: {IG_BKN_TOTAL_PELAMAR:,}".replace(",", "."), font_kpi_val),
-        (7, 11, f"Total Submit Nasional: {IG_BKN_TOTAL_SUBMIT:,}".replace(",", "."), font_kpi_val),
-        (12, 16, f"Rasio Submit Nasional: {(IG_BKN_TOTAL_SUBMIT / IG_BKN_TOTAL_PELAMAR * 100):.1f}%".replace(".", ","), font_kpi_lbl),
-    ]
-    for c1, c2, text, fnt in kpis:
+        # 1. Banner Judul Utama (B..P) & Banner Tabel Samping Nempel (Q..T)
+        ws.row_dimensions[start_row].height = 26
+        _style_merged_range(
+            ws,
+            start_row,
+            2,
+            16,
+            value=f"UPDATE PELAMAR NASIONAL RESMI IG BKN (@bkngoidofficial) — Data hingga {IG_BKN_UPDATED_AT}",
+            font=font_banner,
+            fill=fill_navy,
+            alignment=Alignment(horizontal="left", vertical="center", indent=1),
+        )
+        _style_merged_range(
+            ws,
+            start_row,
+            17,
+            20,
+            value="ANALISIS KEKETATAN & TIKET SKB (3x KUOTA)",
+            font=font_banner,
+            fill=fill_navy_side,
+            border=border_sep_left,
+            alignment=Alignment(horizontal="center", vertical="center"),
+        )
+
+        # 2. Kartu KPI Nasional (B..P) + Rekap Rendah / Sedang / Ketat (Q..T)
+        ws.row_dimensions[kpi_row].height = 24
+        kpis = [
+            (2, 6, f"Total Pelamar Nasional: {IG_BKN_TOTAL_PELAMAR:,}".replace(",", "."), font_kpi_val),
+            (7, 11, f"Total Submit Nasional: {IG_BKN_TOTAL_SUBMIT:,}".replace(",", "."), font_kpi_val),
+            (12, 16, f"Rasio Submit Nasional: {(IG_BKN_TOTAL_SUBMIT / IG_BKN_TOTAL_PELAMAR * 100):.1f}%".replace(".", ","), font_kpi_lbl),
+        ]
+        for c1, c2, text, fnt in kpis:
+            _style_merged_range(
+                ws,
+                kpi_row,
+                c1,
+                c2,
+                value=text,
+                font=fnt,
+                fill=fill_sub,
+                border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"),
+            )
+
         _style_merged_range(
             ws,
             kpi_row,
-            c1,
-            c2,
-            value=text,
-            font=fnt,
-            fill=fill_sub,
-            border=border_cell,
+            17,
+            20,
+            value=(
+                f'="Rendah: "&COUNTIF(T{first_data_row}:T{last_data_row},"RENDAH")'
+                f'&"  |  Sedang: "&COUNTIF(T{first_data_row}:T{last_data_row},"SEDANG")'
+                f'&"  |  Ketat: "&COUNTIF(T{first_data_row}:T{last_data_row},"KETAT")'
+            ),
+            font=font_kpi_lbl,
+            fill=fill_sub_side,
+            border=border_sep_left,
             alignment=Alignment(horizontal="center", vertical="center"),
         )
 
-    # 3. Header Tabel 22 Instansi (mengikuti grid B..P tanpa mengubah lebar kolom)
-    # B: No | C..G: Instansi | H..I: Pelamar | J..K: Submit | L: % Submit | M..N: Kuota DB | O..P: Rasio Nasional
-    th_row = start_row + 3
-    ws.row_dimensions[th_row].height = 24
-    col_specs = [
-        (2, 2, "No.", "center"),
-        (3, 7, "Instansi (Sumber: IG BKN)", "left"),
-        (8, 9, "Pelamar", "center"),
-        (10, 11, "Submit", "center"),
-        (12, 12, "% Submit", "center"),
-        (13, 14, "Kuota Instansi (DB)", "center"),
-        (15, 16, "Rasio Nasional (1 : X)", "center"),
-    ]
-    for c1, c2, title, align_h in col_specs:
-        _style_merged_range(
-            ws,
-            th_row,
-            c1,
-            c2,
-            value=title,
-            font=font_th,
-            fill=fill_navy,
-            border=border_cell,
-            alignment=Alignment(horizontal=align_h, vertical="center", wrap_text=True),
-        )
+        # 3. Header Tabel Kiri (B..P) & Tabel Samping Nempel (Q..T)
+        ws.row_dimensions[th_row].height = 26
+        left_headers = [
+            (2, 2, "No.", "center"),
+            (3, 7, "Instansi (Sumber: IG BKN)", "left"),
+            (8, 9, "Pelamar", "center"),
+            (10, 11, "Submit", "center"),
+            (12, 12, "% Submit", "center"),
+            (13, 14, "Kuota Instansi (DB)", "center"),
+            (15, 16, "Rasio Kursi (1 : X)", "center"),
+        ]
+        for c1, c2, title, align_h in left_headers:
+            _style_merged_range(
+                ws,
+                th_row,
+                c1,
+                c2,
+                value=title,
+                font=font_th,
+                fill=fill_navy,
+                border=border_cell,
+                alignment=Alignment(horizontal=align_h, vertical="center", wrap_text=True),
+            )
 
-    # 4. Isi Baris 22 Instansi
-    first_data_row = th_row + 1
-    for i, (inst_name, pelamar, submit) in enumerate(IG_BKN_INSTANSI_STATS, start=1):
-        r = first_data_row + i - 1
-        ws.row_dimensions[r].height = 28 if len(inst_name) > 55 else 20
-        row_fill = fill_zebra if i % 2 == 0 else None
-        kuota_inst = _match_kuota(inst_name, kuota_map)
+        right_headers = [
+            (17, 18, "Tiket SKB (3x Kuota)", border_sep_left),
+            (19, 19, "Rasio ke SKB (1 : X)", border_cell),
+            (20, 20, "Status Keketatan", border_cell),
+        ]
+        for c1, c2, title, brd in right_headers:
+            _style_merged_range(
+                ws,
+                th_row,
+                c1,
+                c2,
+                value=title,
+                font=font_th,
+                fill=fill_navy_side,
+                border=brd,
+                alignment=Alignment(horizontal="center", vertical="center", wrap_text=True),
+            )
 
+        # 4. Isi 22 Baris Instansi + Tabel Keketatan Nempel di Sampingnya
+        for i, (inst_name, pelamar, submit) in enumerate(IG_BKN_INSTANSI_STATS, start=1):
+            r = first_data_row + i - 1
+            ws.row_dimensions[r].height = 28 if len(inst_name) > 55 else 20
+            row_fill = fill_zebra if i % 2 == 0 else None
+            kuota_inst = _match_kuota(inst_name, kuota_map)
+            ratio_est = (pelamar / kuota_inst) if kuota_inst > 0 else None
+            badge_fill, badge_font = _badge_style_for_ratio(ratio_est)
+
+            # Bagian Kiri (B..P)
+            _style_merged_range(
+                ws, r, 2, 2, value=i, font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"),
+            )
+            _style_merged_range(
+                ws, r, 3, 7, value=inst_name, font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="left", vertical="center", wrap_text=True),
+            )
+            _style_merged_range(
+                ws, r, 8, 9, value=pelamar, font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
+            )
+            _style_merged_range(
+                ws, r, 10, 11, value=submit, font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
+            )
+            _style_merged_range(
+                ws, r, 12, 12, value=f"=IF(H{r}>0, J{r}/H{r}, 0)", font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="right", vertical="center"), num_format="0.0%",
+            )
+            _style_merged_range(
+                ws, r, 13, 14,
+                value=kuota_inst if kuota_inst > 0 else "-",
+                font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="right" if kuota_inst > 0 else "center", vertical="center"),
+                num_format="#,##0" if kuota_inst > 0 else None,
+            )
+            _style_merged_range(
+                ws, r, 15, 16,
+                value=f'=IF(ISNUMBER(M{r}), IF(M{r}>0, ROUND(H{r}/M{r}, 2), "-"), "-")',
+                font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"), num_format="0.00",
+            )
+
+            # Bagian Samping Nempel (Q..T): Tiket SKB (3x), Rasio ke SKB, & Kategori Keketatan
+            _style_merged_range(
+                ws, r, 17, 18,
+                value=f'=IF(ISNUMBER(M{r}), M{r}*3, "-")',
+                font=font_td, fill=row_fill, border=border_sep_left,
+                alignment=Alignment(horizontal="right" if kuota_inst > 0 else "center", vertical="center"),
+                num_format="#,##0" if kuota_inst > 0 else None,
+            )
+            _style_merged_range(
+                ws, r, 19, 19,
+                value=f'=IF(ISNUMBER(Q{r}), IF(Q{r}>0, ROUND(H{r}/Q{r}, 2), "-"), "-")',
+                font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"),
+                num_format="0.00",
+            )
+            _style_merged_range(
+                ws, r, 20, 20,
+                value=f'=IF(O{r}="-", "-", IF(O{r}<10, "RENDAH", IF(O{r}<=25, "SEDANG", "KETAT")))',
+                font=badge_font, fill=badge_fill or row_fill, border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"),
+            )
+
+        # 5. Baris Total Bawah (B..P + Q..T)
+        ws.row_dimensions[tot_row].height = 22
+        _style_merged_range(ws, tot_row, 2, 2, value="", font=font_tot, fill=fill_total, border=border_cell)
         _style_merged_range(
-            ws, r, 2, 2, value=i, font=font_td, fill=row_fill, border=border_cell,
-            alignment=Alignment(horizontal="center", vertical="center"),
+            ws, tot_row, 3, 7, value="TOTAL (22 INSTANSI IG BKN)", font=font_tot, fill=fill_total, border=border_cell,
+            alignment=Alignment(horizontal="left", vertical="center"),
         )
         _style_merged_range(
-            ws, r, 3, 7, value=inst_name, font=font_td, fill=row_fill, border=border_cell,
-            alignment=Alignment(horizontal="left", vertical="center", wrap_text=True),
-        )
-        _style_merged_range(
-            ws, r, 8, 9, value=pelamar, font=font_td, fill=row_fill, border=border_cell,
+            ws, tot_row, 8, 9, value=f"=SUM(H{first_data_row}:H{last_data_row})", font=font_tot, fill=fill_total, border=border_cell,
             alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
         )
         _style_merged_range(
-            ws, r, 10, 11, value=submit, font=font_td, fill=row_fill, border=border_cell,
+            ws, tot_row, 10, 11, value=f"=SUM(J{first_data_row}:J{last_data_row})", font=font_tot, fill=fill_total, border=border_cell,
             alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
         )
         _style_merged_range(
-            ws, r, 12, 12, value=f"=IF(H{r}>0, J{r}/H{r}, 0)", font=font_td, fill=row_fill, border=border_cell,
+            ws, tot_row, 12, 12, value=f"=IF(H{tot_row}>0, J{tot_row}/H{tot_row}, 0)", font=font_tot, fill=fill_total, border=border_cell,
             alignment=Alignment(horizontal="right", vertical="center"), num_format="0.0%",
         )
         _style_merged_range(
-            ws, r, 13, 14,
-            value=kuota_inst if kuota_inst > 0 else "-",
-            font=font_td, fill=row_fill, border=border_cell,
-            alignment=Alignment(horizontal="right" if kuota_inst > 0 else "center", vertical="center"),
-            num_format="#,##0" if kuota_inst > 0 else None,
+            ws, tot_row, 13, 14, value=f"=SUM(M{first_data_row}:M{last_data_row})", font=font_tot, fill=fill_total, border=border_cell,
+            alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
         )
         _style_merged_range(
-            ws, r, 15, 16,
-            value=f'=IF(ISNUMBER(M{r}), IF(M{r}>0, ROUND(H{r}/M{r}, 2), "-"), "-")',
-            font=font_td, fill=row_fill, border=border_cell,
+            ws, tot_row, 15, 16, value=f'=IF(M{tot_row}>0, ROUND(H{tot_row}/M{tot_row}, 2), "-")', font=font_tot, fill=fill_total, border=border_cell,
             alignment=Alignment(horizontal="center", vertical="center"), num_format="0.00",
         )
+        _style_merged_range(
+            ws, tot_row, 17, 18, value=f"=SUM(Q{first_data_row}:Q{last_data_row})", font=font_tot, fill=fill_total, border=border_sep_left,
+            alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
+        )
+        _style_merged_range(
+            ws, tot_row, 19, 19, value=f'=IF(Q{tot_row}>0, ROUND(H{tot_row}/Q{tot_row}, 2), "-")', font=font_tot, fill=fill_total, border=border_cell,
+            alignment=Alignment(horizontal="center", vertical="center"), num_format="0.00",
+        )
+        _style_merged_range(
+            ws, tot_row, 20, 20,
+            value=f'=IF(O{tot_row}="-", "-", IF(O{tot_row}<10, "RENDAH", IF(O{tot_row}<=25, "SEDANG", "KETAT")))',
+            font=font_tot, fill=fill_total, border=border_cell,
+            alignment=Alignment(horizontal="center", vertical="center"),
+        )
 
-    # 5. Baris Total Bawah
-    last_data_row = first_data_row + len(IG_BKN_INSTANSI_STATS) - 1
-    tot_row = last_data_row + 1
-    ws.row_dimensions[tot_row].height = 22
+        # Atur lebar kolom samping Q..T agar pas & proporsional tanpa merusak grid B..P
+        side_widths = {"Q": 10, "R": 10, "S": 17, "T": 16}
+        for col_let, w in side_widths.items():
+            if (ws.column_dimensions[col_let].width or 0) < w:
+                ws.column_dimensions[col_let].width = w
 
-    _style_merged_range(ws, tot_row, 2, 2, value="", font=font_tot, fill=fill_total, border=border_cell)
-    _style_merged_range(
-        ws, tot_row, 3, 7, value="TOTAL (22 INSTANSI IG BKN)", font=font_tot, fill=fill_total, border=border_cell,
-        alignment=Alignment(horizontal="left", vertical="center"),
-    )
-    _style_merged_range(
-        ws, tot_row, 8, 9, value=f"=SUM(H{first_data_row}:H{last_data_row})", font=font_tot, fill=fill_total, border=border_cell,
-        alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
-    )
-    _style_merged_range(
-        ws, tot_row, 10, 11, value=f"=SUM(J{first_data_row}:J{last_data_row})", font=font_tot, fill=fill_total, border=border_cell,
-        alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
-    )
-    _style_merged_range(
-        ws, tot_row, 12, 12, value=f"=IF(H{tot_row}>0, J{tot_row}/H{tot_row}, 0)", font=font_tot, fill=fill_total, border=border_cell,
-        alignment=Alignment(horizontal="right", vertical="center"), num_format="0.0%",
-    )
-    _style_merged_range(
-        ws, tot_row, 13, 14, value=f"=SUM(M{first_data_row}:M{last_data_row})", font=font_tot, fill=fill_total, border=border_cell,
-        alignment=Alignment(horizontal="right", vertical="center"), num_format="#,##0",
-    )
-    _style_merged_range(
-        ws, tot_row, 15, 16, value=f'=IF(M{tot_row}>0, ROUND(H{tot_row}/M{tot_row}, 2), "-")', font=font_tot, fill=fill_total, border=border_cell,
-        alignment=Alignment(horizontal="center", vertical="center"), num_format="0.00",
-    )
+    # Terapkan perhitungan Tiket SKB (3x) & Peluang SKD ke seluruh sheet kementerian & Semua Formasi
+    _append_skb_analysis_to_formasi_sheets(wb)
