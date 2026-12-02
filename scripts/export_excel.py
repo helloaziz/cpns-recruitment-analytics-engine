@@ -1685,6 +1685,27 @@ def build_dashboard(
         c_s.font = ghost_font
         doughnut_end_row = lainnya_r
 
+    # Helper Top 10 Gaji Tertinggi Aktual (kolom T:U, teks putih agar selalu dirender Excel)
+    dash_ws.column_dimensions["T"].width = 3
+    dash_ws.column_dimensions["U"].width = 3
+    h_t = dash_ws.cell(row=summary_header_row, column=20, value="Instansi Top Gaji")
+    h_u = dash_ws.cell(row=summary_header_row, column=21, value="Gaji Tertinggi")
+    h_t.font = ghost_font
+    h_u.font = ghost_font
+    top_salary_infos = sorted(
+        [x for x in sheet_infos if x.get("max_gaji", 0) > 0],
+        key=lambda x: (-x["max_gaji"], x["instansi"]),
+    )[:10]
+    top_salary_asc = list(reversed(top_salary_infos))
+    for idx_s, s_info in enumerate(top_salary_asc):
+        dst_r = summary_start_row + idx_s
+        c_t = dash_ws.cell(row=dst_r, column=20, value=s_info["instansi"])
+        c_u = dash_ws.cell(row=dst_r, column=21, value=int(s_info["max_gaji"]))
+        c_t.font = ghost_font
+        c_u.font = ghost_font
+        c_u.number_format = '"Rp "#,##0'
+    salary_chart_end = summary_start_row + max(len(top_salary_asc), 1) - 1
+
     # Chart 1 (Kiri Atas: B8): Kuota Kebutuhan per Instansi (Top 10)
     c1 = BarChart()
     c1.type = "bar"
@@ -1726,8 +1747,8 @@ def build_dashboard(
     c2.legend = None
     c2.width = 17.4
     c2.height = 8.6
-    data2 = Reference(dash_ws, min_col=7, min_row=summary_header_row, max_row=chart_cat_end)
-    cats2 = Reference(dash_ws, min_col=3, min_row=summary_start_row, max_row=chart_cat_end)
+    data2 = Reference(dash_ws, min_col=21, min_row=summary_header_row, max_row=salary_chart_end)
+    cats2 = Reference(dash_ws, min_col=20, min_row=summary_start_row, max_row=salary_chart_end)
     c2.add_data(data2, titles_from_data=True)
     c2.set_categories(cats2)
     c2.dataLabels = make_label_list(show_val=True, num_fmt='"Rp "#,##0')
@@ -2748,6 +2769,7 @@ def export_to_excel(out_path, rows, filter_summary, scrape_display, export_displ
                 "instansi": instansi,
                 "sheet_name": sname,
                 "row_count": len(items_sorted),
+                "max_gaji": max((int(x.get("gaji_max") or x.get("gaji_min") or 0) for x in items_sorted), default=0),
             }
         )
 

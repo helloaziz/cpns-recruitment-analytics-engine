@@ -160,3 +160,17 @@ python3 -m unittest discover -s tests
 | **3b** | **Nama Wilayah** | `[Enter]` = Seluruh Indonesia \| Contoh: `Jawa Timur, Ponorogo, Jakarta` (urutan menentukan prioritas) |
 | **4** | **Jenis Formasi** | `UMUM, LULUSAN TERBAIK` |
 | **5** | **Nama Pendidikan** | `S-1 Sistem Informasi` (atau `D-III Teknik Komputer Kontrol`) |
+## Fitur Analisis Dashboard & Peluang SKB
+
+- **Grafik Top 10 Gaji Tertinggi Aktual**: Grafik *Estimasi Gaji Tertinggi per Instansi* di sheet `Dashboard` diurutkan langsung berdasarkan nominal gaji maksimal tertinggi lintas instansi.
+- **Rekap Pelamar Nasional IG BKN (`@bkngoidofficial`)**: Menampilkan perbandingan jumlah pelamar, submit berkas, kuota instansi, rasio kursi (`1 : X`), tiket SKB (`3x kuota`), serta klasifikasi tingkat keketatan (`RENDAH`, `SEDANG`, `KETAT`).
+- **Analisis Strategi Prodi & Tiket SKB per Formasi**: Setiap sheet instansi dan tab `Semua Formasi` otomatis menyertakan kolom `Tiket SKB (3x)`, `Jml Prodi`, `Rasio ke SKB (1 : X)`, dan `Strategi & Peluang SKD`.
+
+### Instalasi & Ekspor Default
+
+```bash
+pip install -r requirements.txt
+./update_dan_export.sh
+# atau jalankan ekspor Excel langsung dari database lokal:
+python3 scripts/export_excel.py
+```

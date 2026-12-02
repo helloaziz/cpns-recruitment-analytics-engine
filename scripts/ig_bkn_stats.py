@@ -1,9 +1,10 @@
-"""Data statis update pelamar resmi IG BKN & analisis rasio 3x kuota SKD ke SKB."""
+"""Data statis update pelamar resmi IG BKN & analisis rasio 3x kuota SKD ke SKB per formasi."""
 
 from copy import copy
 import re
 import sqlite3
 from pathlib import Path
+from openpyxl.chart import Reference
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -126,14 +127,55 @@ def _badge_style_for_ratio(ratio_val):
     return fill_red, font_red
 
 
+def _count_prodi(pendidikan_val):
+    if pendidikan_val is None:
+        return None
+    txt = str(pendidikan_val).strip()
+    if not txt or txt == "-":
+        return None
+    if "SEMUA JURUSAN" in txt.upper():
+        return "Semua"
+    parts = [
+        item.strip()
+        for item in re.split(
+            r"\s*\|\s*|\s+/\s+|[;\n]+|,\s*(?=(?:S-1|S-2|S-3|D-IV|D-III|D-II|D-I|SMK|SMA|SLTA|PROFESI|SPESIALIS))",
+            txt,
+            flags=re.IGNORECASE,
+        )
+        if item.strip()
+    ]
+    unique_parts = list(dict.fromkeys(item.upper() for item in parts))
+    return max(1, len(unique_parts))
+
+
+def _has_certificate_filter(cert_val):
+    if cert_val is None:
+        return False
+    txt = str(cert_val).strip().upper()
+    if not txt or txt in ("-", "TIDAK", "NO", "FALSE", "0", "NONE", "TIDAK ADA", "TIDAK WAJIB", "SERTIFIKAT AKREDITASI"):
+        return False
+    return True
+
+
+def _is_quota_header(text_lower):
+    if text_lower in ("kuota", "kebutuhan", "formasi", "alokasi", "jumlah", "jml"):
+        return True
+    if any(k in text_lower for k in ("kuota", "kebutuhan", "alokasi", "jml formasi", "jumlah formasi")):
+        if "pelamar" not in text_lower and "tiket" not in text_lower:
+            return True
+    return False
+
+
 def _append_skb_analysis_to_formasi_sheets(wb):
-    """Tambahkan kolom Tiket SKB (3x), Rasio ke SKB, & Peluang SKD di semua sheet formasi."""
+    """Tambahkan kolom Tiket SKB (3x), Jml Prodi, Rasio ke SKB, & Strategi SKD di semua sheet kementerian & Semua Formasi."""
     fill_green = PatternFill("solid", fgColor="DCFCE7")
     font_green = Font(name="Calibri", size=10, bold=True, color="166534")
     fill_amber = PatternFill("solid", fgColor="FEF3C7")
     font_amber = Font(name="Calibri", size=10, bold=True, color="92400E")
     fill_red = PatternFill("solid", fgColor="FEE2E2")
     font_red = Font(name="Calibri", size=10, bold=True, color="991B1B")
+
+    updated_sheets = 0
 
     for sheet_name in wb.sheetnames:
         if sheet_name == "Dashboard":
@@ -144,7 +186,8 @@ def _append_skb_analysis_to_formasi_sheets(wb):
         last_col = 0
         col_kuota = None
         col_pelamar = None
-        col_rasio_kursi = None
+        col_pendidikan = None
+        col_sertifikat = None
 
         for r in range(1, min(15, ws.max_row + 1)):
             row_vals = {}
@@ -153,24 +196,25 @@ def _append_skb_analysis_to_formasi_sheets(wb):
                 if isinstance(v, str) and v.strip():
                     row_vals[c] = v.strip()
             low_map = {c: txt.lower() for c, txt in row_vals.items()}
-            has_kuota = any(t in ("kuota", "jumlah formasi", "jumlah") for t in low_map.values())
-            has_inst_or_jab = any("jabatan" in t or "instansi" in t for t in low_map.values())
-            if has_kuota and has_inst_or_jab:
+            has_jabatan = any("jabatan" in t for t in low_map.values())
+            quota_cols = [c for c, t in low_map.items() if _is_quota_header(t)]
+            if has_jabatan and quota_cols:
                 header_row = r
                 last_col = max(row_vals.keys())
+                col_kuota = quota_cols[0]
                 for c, t in low_map.items():
-                    if t in ("kuota", "jumlah formasi", "jumlah") and col_kuota is None:
-                        col_kuota = c
-                    elif "jumlah pelamar" in t:
+                    if "jumlah pelamar" in t or t == "pelamar":
                         col_pelamar = c
-                    elif t.startswith("rasio"):
-                        col_rasio_kursi = c
+                    elif "pendidikan" in t or "prodi" in t or "jurusan" in t:
+                        col_pendidikan = c
+                    elif "sertifikat" in t:
+                        if col_sertifikat is None or "wajib" in t or "ada" in t:
+                            col_sertifikat = c
                 break
 
         if not header_row or not col_kuota:
             continue
 
-        # Hindari duplikasi jika fungsi dipanggil lebih dari sekali
         existing_headers = [
             str(ws.cell(row=header_row, column=c).value or "").strip()
             for c in range(1, last_col + 1)
@@ -179,14 +223,16 @@ def _append_skb_analysis_to_formasi_sheets(wb):
             continue
 
         c_tiket = last_col + 1
-        c_rasio_skb = last_col + 2
-        c_peluang = last_col + 3
+        c_prodi = last_col + 2
+        c_rasio_skb = last_col + 3
+        c_strategi = last_col + 4
 
         ref_th = ws.cell(row=header_row, column=last_col)
         new_headers = [
             (c_tiket, "Tiket SKB (3x)", 15),
-            (c_rasio_skb, "Rasio ke SKB (1 : X)", 18),
-            (c_peluang, "Peluang SKD (3x Kuota)", 22),
+            (c_prodi, "Jml Prodi", 12),
+            (c_rasio_skb, "Rasio ke SKB (1 : X)", 19),
+            (c_strategi, "Strategi & Peluang SKD", 31),
         ]
         for col_idx, title, width in new_headers:
             cell = ws.cell(row=header_row, column=col_idx, value=title)
@@ -199,9 +245,9 @@ def _append_skb_analysis_to_formasi_sheets(wb):
 
         kuota_let = get_column_letter(col_kuota)
         tiket_let = get_column_letter(c_tiket)
+        prodi_let = get_column_letter(c_prodi)
         pelamar_let = get_column_letter(col_pelamar) if col_pelamar else None
-        rasio_kursi_let = get_column_letter(col_rasio_kursi) if col_rasio_kursi else None
-        peluang_let = get_column_letter(c_peluang)
+        strategi_let = get_column_letter(c_strategi)
 
         first_data_r = None
         last_data_r = None
@@ -217,9 +263,10 @@ def _append_skb_analysis_to_formasi_sheets(wb):
 
             if is_total_row and first_data_r and last_data_r:
                 c1 = ws.cell(row=r, column=c_tiket, value=f"=SUM({tiket_let}{first_data_r}:{tiket_let}{last_data_r})")
-                c2 = ws.cell(row=r, column=c_rasio_skb, value="-")
-                c3 = ws.cell(row=r, column=c_peluang, value="-")
-                for idx_c, cell in enumerate((c1, c2, c3)):
+                c2 = ws.cell(row=r, column=c_prodi, value="-")
+                c3 = ws.cell(row=r, column=c_rasio_skb, value="-")
+                c4 = ws.cell(row=r, column=c_strategi, value="-")
+                for idx_c, cell in enumerate((c1, c2, c3, c4)):
                     if ref_td.has_style:
                         cell.font = copy(ref_td.font)
                         cell.fill = copy(ref_td.fill)
@@ -236,34 +283,45 @@ def _append_skb_analysis_to_formasi_sheets(wb):
                 first_data_r = r
             last_data_r = r
 
+            prodi_cnt = _count_prodi(ws.cell(row=r, column=col_pendidikan).value) if col_pendidikan else None
+            has_cert = _has_certificate_filter(ws.cell(row=r, column=col_sertifikat).value) if col_sertifikat else False
+
             c1 = ws.cell(row=r, column=c_tiket, value=f"={kuota_let}{r}*3")
+            c2 = ws.cell(row=r, column=c_prodi, value=prodi_cnt if prodi_cnt is not None else "-")
+
             if pelamar_let:
-                c2 = ws.cell(
+                c3 = ws.cell(
                     row=r,
                     column=c_rasio_skb,
                     value=f'=IF(ISNUMBER({pelamar_let}{r}), ROUND({pelamar_let}{r}/{tiket_let}{r}, 2), "-")',
                 )
-                rasio_expr = (
-                    f"{rasio_kursi_let}{r}"
-                    if rasio_kursi_let
-                    else f"({pelamar_let}{r}/{kuota_let}{r})"
-                )
-                peluang_formula = (
+            else:
+                c3 = ws.cell(row=r, column=c_rasio_skb, value="-")
+
+            ideal_lbl = "IDEAL (1-2 Prodi + Syarat Filter)" if has_cert else "POTENSIAL (1-2 Prodi)"
+            pre_formula = (
+                f'IF({kuota_let}{r}>=10, "WASPADA ZONA PERANG (Kuota >=10)", '
+                f'IF(AND(ISNUMBER({prodi_let}{r}), {prodi_let}{r}<=2, {kuota_let}{r}<=2), "{ideal_lbl}", '
+                f'IF(AND(ISNUMBER({prodi_let}{r}), {prodi_let}{r}<=3, {kuota_let}{r}>=3), "BAGUS (Prodi Terbatas)", '
+                f'IF(OR(NOT(ISNUMBER({prodi_let}{r})), {prodi_let}{r}>=5), '
+                f'IF({kuota_let}{r}<=2, "KETAT (Banyak Prodi)", "SEDANG (Banyak Prodi)"), '
+                f'"SEDANG (3-4 Prodi)"))))'
+            )
+
+            if pelamar_let:
+                strat_formula = (
                     f'=IF(ISNUMBER({pelamar_let}{r}), '
                     f'IF({pelamar_let}{r}<={tiket_let}{r}, "AMAN (<= 3x Kuota)", '
-                    f'IF({rasio_expr}<10, "RENDAH", IF({rasio_expr}<=25, "SEDANG", "KETAT"))), '
-                    f'IF({kuota_let}{r}>=5, "LEBAR (>= 15 Tiket)", '
-                    f'IF({kuota_let}{r}>=2, "SEDANG (6-12 Tiket)", "KETAT (3 Tiket)")))'
+                    f'IF(({pelamar_let}{r}/{tiket_let}{r})<=3.33, "RENDAH (Peluang Tinggi)", '
+                    f'IF(({pelamar_let}{r}/{tiket_let}{r})<=8.33, "SEDANG (Persaingan Normal)", "KETAT (Zona Perang)"))), '
+                    f'{pre_formula})'
                 )
             else:
-                c2 = ws.cell(row=r, column=c_rasio_skb, value="-")
-                peluang_formula = (
-                    f'=IF({kuota_let}{r}>=5, "LEBAR (>= 15 Tiket)", '
-                    f'IF({kuota_let}{r}>=2, "SEDANG (6-12 Tiket)", "KETAT (3 Tiket)"))'
-                )
-            c3 = ws.cell(row=r, column=c_peluang, value=peluang_formula)
+                strat_formula = f"={pre_formula}"
 
-            for cell in (c1, c2, c3):
+            c4 = ws.cell(row=r, column=c_strategi, value=strat_formula)
+
+            for cell in (c1, c2, c3, c4):
                 if ref_td.has_style:
                     cell.font = copy(ref_td.font)
                     cell.fill = copy(ref_td.fill)
@@ -271,31 +329,41 @@ def _append_skb_analysis_to_formasi_sheets(wb):
 
             c1.number_format = "#,##0"
             c1.alignment = Alignment(horizontal="right", vertical="center")
-            c2.number_format = "0.00"
             c2.alignment = Alignment(horizontal="center", vertical="center")
+            if isinstance(prodi_cnt, int):
+                c2.number_format = "#,##0"
+            c3.number_format = "0.00"
             c3.alignment = Alignment(horizontal="center", vertical="center")
+            c4.alignment = Alignment(horizontal="center", vertical="center")
 
-            # Warna awal berdasarkan kuota (akan otomatis berubah via Conditional Formatting saat Jumlah Pelamar diisi)
-            if k_val >= 5:
-                c3.fill = fill_green
-                c3.font = font_green
-            elif k_val >= 2:
-                c3.fill = fill_amber
-                c3.font = font_amber
+            is_many_prodi = (prodi_cnt == "Semua") or (isinstance(prodi_cnt, int) and prodi_cnt >= 5)
+            if k_val >= 10:
+                c4.fill = fill_amber
+                c4.font = font_amber
+            elif isinstance(prodi_cnt, int) and prodi_cnt <= 2 and k_val <= 2:
+                c4.fill = fill_green
+                c4.font = font_green
+            elif isinstance(prodi_cnt, int) and prodi_cnt <= 3 and k_val >= 3:
+                c4.fill = fill_green
+                c4.font = font_green
+            elif is_many_prodi and k_val <= 2:
+                c4.fill = fill_red
+                c4.font = font_red
             else:
-                c3.fill = fill_red
-                c3.font = font_red
+                c4.fill = fill_amber
+                c4.font = font_amber
 
-        # Pasang Conditional Formatting dinamis di kolom Peluang SKD
         if first_data_r and last_data_r:
-            rng = f"{peluang_let}{first_data_r}:{peluang_let}{last_data_r}"
+            rng = f"{strategi_let}{first_data_r}:{strategi_let}{last_data_r}"
             ws.conditional_formatting.add(
                 rng,
                 FormulaRule(
                     formula=[
-                        f'OR(ISNUMBER(SEARCH("AMAN",{peluang_let}{first_data_r})),'
-                        f'ISNUMBER(SEARCH("LEBAR",{peluang_let}{first_data_r})),'
-                        f'ISNUMBER(SEARCH("RENDAH",{peluang_let}{first_data_r})))'
+                        f'OR(ISNUMBER(SEARCH("AMAN",{strategi_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("IDEAL",{strategi_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("POTENSIAL",{strategi_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("BAGUS",{strategi_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("RENDAH",{strategi_let}{first_data_r})))'
                     ],
                     fill=fill_green,
                     font=font_green,
@@ -304,7 +372,10 @@ def _append_skb_analysis_to_formasi_sheets(wb):
             ws.conditional_formatting.add(
                 rng,
                 FormulaRule(
-                    formula=[f'ISNUMBER(SEARCH("SEDANG",{peluang_let}{first_data_r}))'],
+                    formula=[
+                        f'OR(ISNUMBER(SEARCH("SEDANG",{strategi_let}{first_data_r})),'
+                        f'ISNUMBER(SEARCH("WASPADA",{strategi_let}{first_data_r})))'
+                    ],
                     fill=fill_amber,
                     font=font_amber,
                 ),
@@ -312,17 +383,20 @@ def _append_skb_analysis_to_formasi_sheets(wb):
             ws.conditional_formatting.add(
                 rng,
                 FormulaRule(
-                    formula=[f'ISNUMBER(SEARCH("KETAT",{peluang_let}{first_data_r}))'],
+                    formula=[f'ISNUMBER(SEARCH("KETAT",{strategi_let}{first_data_r}))'],
                     fill=fill_red,
                     font=font_red,
                 ),
             )
 
-        # Perluas AutoFilter agar mencakup 3 kolom baru
         if ws.auto_filter and ws.auto_filter.ref:
             m_af = re.match(r"^([A-Z]+)(\d+):([A-Z]+)(\d+)$", ws.auto_filter.ref)
             if m_af:
-                ws.auto_filter.ref = f"{m_af.group(1)}{m_af.group(2)}:{peluang_let}{m_af.group(4)}"
+                ws.auto_filter.ref = f"{m_af.group(1)}{m_af.group(2)}:{strategi_let}{m_af.group(4)}"
+
+        updated_sheets += 1
+
+    print(f"  [OK] Kolom Tiket SKB (3x) & Strategi Prodi ditambahkan ke {updated_sheets} sheet formasi.")
 
 
 def append_ig_bkn_to_dashboard(wb):
@@ -349,7 +423,6 @@ def append_ig_bkn_to_dashboard(wb):
         font_td = Font(name="Calibri", size=10, color="111827")
         font_tot = Font(name="Calibri", size=10, bold=True, color="0F172A")
 
-        # Tepat 1 baris kosong di bawah grafik Dashboard
         start_row = _find_dashboard_bottom_row(ws) + 2
         kpi_row = start_row + 1
         th_row = start_row + 3
@@ -357,7 +430,6 @@ def append_ig_bkn_to_dashboard(wb):
         last_data_row = first_data_row + len(IG_BKN_INSTANSI_STATS) - 1
         tot_row = last_data_row + 1
 
-        # 1. Banner Judul Utama (B..P) & Banner Tabel Samping Nempel (Q..T)
         ws.row_dimensions[start_row].height = 26
         _style_merged_range(
             ws,
@@ -381,7 +453,6 @@ def append_ig_bkn_to_dashboard(wb):
             alignment=Alignment(horizontal="center", vertical="center"),
         )
 
-        # 2. Kartu KPI Nasional (B..P) + Rekap Rendah / Sedang / Ketat (Q..T)
         ws.row_dimensions[kpi_row].height = 24
         kpis = [
             (2, 6, f"Total Pelamar Nasional: {IG_BKN_TOTAL_PELAMAR:,}".replace(",", "."), font_kpi_val),
@@ -417,7 +488,6 @@ def append_ig_bkn_to_dashboard(wb):
             alignment=Alignment(horizontal="center", vertical="center"),
         )
 
-        # 3. Header Tabel Kiri (B..P) & Tabel Samping Nempel (Q..T)
         ws.row_dimensions[th_row].height = 26
         left_headers = [
             (2, 2, "No.", "center"),
@@ -459,7 +529,6 @@ def append_ig_bkn_to_dashboard(wb):
                 alignment=Alignment(horizontal="center", vertical="center", wrap_text=True),
             )
 
-        # 4. Isi 22 Baris Instansi + Tabel Keketatan Nempel di Sampingnya
         for i, (inst_name, pelamar, submit) in enumerate(IG_BKN_INSTANSI_STATS, start=1):
             r = first_data_row + i - 1
             ws.row_dimensions[r].height = 28 if len(inst_name) > 55 else 20
@@ -468,7 +537,6 @@ def append_ig_bkn_to_dashboard(wb):
             ratio_est = (pelamar / kuota_inst) if kuota_inst > 0 else None
             badge_fill, badge_font = _badge_style_for_ratio(ratio_est)
 
-            # Bagian Kiri (B..P)
             _style_merged_range(
                 ws, r, 2, 2, value=i, font=font_td, fill=row_fill, border=border_cell,
                 alignment=Alignment(horizontal="center", vertical="center"),
@@ -503,7 +571,6 @@ def append_ig_bkn_to_dashboard(wb):
                 alignment=Alignment(horizontal="center", vertical="center"), num_format="0.00",
             )
 
-            # Bagian Samping Nempel (Q..T): Tiket SKB (3x), Rasio ke SKB, & Kategori Keketatan
             _style_merged_range(
                 ws, r, 17, 18,
                 value=f'=IF(ISNUMBER(M{r}), M{r}*3, "-")',
@@ -525,7 +592,6 @@ def append_ig_bkn_to_dashboard(wb):
                 alignment=Alignment(horizontal="center", vertical="center"),
             )
 
-        # 5. Baris Total Bawah (B..P + Q..T)
         ws.row_dimensions[tot_row].height = 22
         _style_merged_range(ws, tot_row, 2, 2, value="", font=font_tot, fill=fill_total, border=border_cell)
         _style_merged_range(
@@ -567,11 +633,9 @@ def append_ig_bkn_to_dashboard(wb):
             alignment=Alignment(horizontal="center", vertical="center"),
         )
 
-        # Atur lebar kolom samping Q..T agar pas & proporsional tanpa merusak grid B..P
         side_widths = {"Q": 10, "R": 10, "S": 17, "T": 16}
         for col_let, w in side_widths.items():
             if (ws.column_dimensions[col_let].width or 0) < w:
                 ws.column_dimensions[col_let].width = w
 
-    # Terapkan perhitungan Tiket SKB (3x) & Peluang SKD ke seluruh sheet kementerian & Semua Formasi
     _append_skb_analysis_to_formasi_sheets(wb)

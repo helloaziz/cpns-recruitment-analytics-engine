@@ -28,3 +28,10 @@ sourcecodebaru/
 .DS_Store
 Thumbs.db
 .github/
+
+# Auto-added: local artifacts, backups, and databases
+*.bak*
+FORMASI_*.xlsx
+~$FORMASI_*.xlsx
+data/*.db-*
+*.sqlite*
