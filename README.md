@@ -160,17 +160,21 @@ python3 -m unittest discover -s tests
 | **3b** | **Nama Wilayah** | `[Enter]` = Seluruh Indonesia \| Contoh: `Jawa Timur, Ponorogo, Jakarta` (urutan menentukan prioritas) |
 | **4** | **Jenis Formasi** | `UMUM, LULUSAN TERBAIK` |
 | **5** | **Nama Pendidikan** | `S-1 Sistem Informasi` (atau `D-III Teknik Komputer Kontrol`) |
-## Fitur Analisis Dashboard & Peluang SKB
+## Fitur Analisis Excel & Simulasi Peluang
 
-- **Grafik Top 10 Gaji Tertinggi Aktual**: Grafik *Estimasi Gaji Tertinggi per Instansi* di sheet `Dashboard` diurutkan langsung berdasarkan nominal gaji maksimal tertinggi lintas instansi.
-- **Rekap Pelamar Nasional IG BKN (`@bkngoidofficial`)**: Menampilkan perbandingan jumlah pelamar, submit berkas, kuota instansi, rasio kursi (`1 : X`), tiket SKB (`3x kuota`), serta klasifikasi tingkat keketatan (`RENDAH`, `SEDANG`, `KETAT`).
-- **Analisis Strategi Prodi & Tiket SKB per Formasi**: Setiap sheet instansi dan tab `Semua Formasi` otomatis menyertakan kolom `Tiket SKB (3x)`, `Jml Prodi`, `Rasio ke SKB (1 : X)`, dan `Strategi & Peluang SKD`.
+- **Grafik Top 10 Gaji Tertinggi Aktual**: Mengurutkan grafik *Estimasi Gaji Tertinggi per Instansi* di sheet `Dashboard` berdasarkan nominal gaji maksimal tertinggi lintas instansi.
+- **Rekap Pelamar Nasional IG BKN (`@bkngoidofficial`)**: Membandingkan jumlah pelamar, submit berkas, kuota instansi, rasio kursi (`1 : X`), tiket SKB (`3x kuota`), dan status keketatan (`RENDAH`, `SEDANG`, `KETAT`).
+- **Analisis Tiket SKB & Irisan Prodi**: Menampilkan kuota lolos SKD (`3x`), jumlah prodi pesaing, dan rekomendasi strategi per formasi.
+- **Indeks Filter Alami (`0-5`) & Skor Peluang & Gaji (`0-100`)**: Skor hambatan syarat administrasi (TOEFL, sertifikat/STR, IPK >= 3,25, akreditasi, usia < 35) serta indeks komposit bobot gaji (40%), tiket SKB (30%), eksklusivitas prodi (20%), dan filter alami (10%).
+- **Peta Potensi Optimalisasi (Pasal 40 PermenPANRB 18/2026)**: Memetakan alokasi *Cum Laude*, *Disabilitas*, dan kebutuhan khusus lain pada unit yang sama sebagai potensi limpahan kursi.
+- **Ekstraksi Struktur SKB, Batas Usia & Ikatan Dinas**: Mendeteksi komponen tes non-CAT (Wawancara, Psikotes, Praktik Kerja), batas usia maksimal, dan durasi wajib mengabdi.
+- **Tab `Simulasi Pilihan`**: Perbandingan 5 formasi incaran dengan dropdown baris dari `Semua Formasi` serta kalkulator integrasi nilai akhir **SKD (40%) + SKB (60%)**.
 
 ### Instalasi & Ekspor Default
 
 ```bash
 pip install -r requirements.txt
 ./update_dan_export.sh
-# atau jalankan ekspor Excel langsung dari database lokal:
+# atau ekspor langsung dari database lokal:
 python3 scripts/export_excel.py
 ```

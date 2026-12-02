@@ -15,7 +15,9 @@ from openpyxl import Workbook
 from openpyxl.chart import BarChart, DoughnutChart, Reference
 from openpyxl.chart.label import DataLabelList
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
 
 WIB = timezone(timedelta(hours=7))
 
@@ -1842,6 +1844,17 @@ def build_dashboard(
     master_link_cell.font = Font(name="Calibri", size=10, bold=True, underline="single", color="0F766E")
     master_link_cell.alignment = Alignment(horizontal="right", vertical="center")
 
+    sim_link_row = summary_title_row - 1
+    dash_ws.merge_cells(start_row=sim_link_row, start_column=12, end_row=sim_link_row, end_column=16)
+    sim_link_cell = dash_ws.cell(
+        row=sim_link_row,
+        column=12,
+        value="BUKA SIMULASI 5 PILIHAN & KALKULATOR SKD/SKB (40:60) →",
+    )
+    sim_link_cell.hyperlink = "#'Simulasi Pilihan'!A1"
+    sim_link_cell.font = Font(name="Calibri", size=10, bold=True, underline="single", color="6D28D9")
+    sim_link_cell.alignment = Alignment(horizontal="right", vertical="center")
+
     dash_ws.row_dimensions[summary_header_row].height = 28
     dash_ws.merge_cells(start_row=summary_header_row, start_column=9, end_row=summary_header_row, end_column=12)
     dash_ws.merge_cells(start_row=summary_header_row, start_column=14, end_row=summary_header_row, end_column=16)
@@ -2466,7 +2479,687 @@ def evaluate_user_target(row_dict, meta, geo_filter):
     return False, 999
 
 
-def export_to_excel(out_path, rows, filter_summary, scrape_display, export_display, geo_filter=None):
+
+def extract_ikatan_dinas(syarat_json, jobdesc=""):
+    texts = []
+    if syarat_json:
+        try:
+            items = json.loads(syarat_json)
+            texts = [clean_bkn_html(x.get("nama")) for x in items if isinstance(x, dict)]
+        except json.JSONDecodeError:
+            texts = [clean_bkn_html(syarat_json)]
+    if jobdesc:
+        texts.append(clean_bkn_html(jobdesc))
+    combined = " \n ".join(texts).lower()
+    m_yr = re.search(
+        r"(?:tidak\s+(?:akan\s+)?(?:mengajukan\s+)?pindah|bersedia\s+mengabdi|ikatan\s+dinas)[^0-9\n]{0,55}?\b(\d{1,2})\s*(?:\([^)]+\))?\s*tahun\b",
+        combined,
+    )
+    if m_yr:
+        return f"Min. {m_yr.group(1)} Tahun"
+    if re.search(r"\b(tidak\s+(?:akan\s+)?(?:mengajukan\s+)?pindah|bersedia\s+mengabdi|ikatan\s+dinas)\b", combined):
+        return "Wajib Mengabdi (Cek PDF)"
+    return "Min. 5 Tahun (PermenPANRB 18/2026)"
+
+
+def extract_struktur_skb(syarat_json, jobdesc="", tipe_penempatan="Pusat"):
+    texts = []
+    if syarat_json:
+        try:
+            items = json.loads(syarat_json)
+            texts = [clean_bkn_html(x.get("nama")) for x in items if isinstance(x, dict)]
+        except json.JSONDecodeError:
+            texts = [clean_bkn_html(syarat_json)]
+    if jobdesc:
+        texts.append(clean_bkn_html(jobdesc))
+    combined = " \n ".join(texts).lower()
+
+    non_cat = []
+    if re.search(r"\bwawancara\b", combined):
+        non_cat.append("Wawancara")
+    if re.search(r"\b(psikotes|psikologi)\b", combined):
+        non_cat.append("Psikotes")
+    if re.search(r"\b(praktik\s+kerja|praktek\s+kerja|tes\s+keterampilan|uji\s+keterampilan|micro\s*teaching)\b", combined):
+        non_cat.append("Praktik Kerja")
+    if re.search(r"\b(tes\s+bahasa|toefl|ielts|bahasa\s+inggris)\b", combined):
+        non_cat.append("Tes Bahasa")
+    if re.search(r"\b(kesamaptaan|tes\s+fisik|lari|renang|pull\s*up)\b", combined):
+        non_cat.append("Kesamaptaan")
+    if re.search(r"\b(kesehatan\s+jiwa|mmpi|tes\s+kesehatan)\b", combined):
+        non_cat.append("Tes Kesehatan/Jiwa")
+
+    if non_cat:
+        return "CAT BKN + " + ", ".join(non_cat)
+    if tipe_penempatan == "Pusat":
+        return "CAT BKN (Potensi Non-CAT Pusat)"
+    return "CAT BKN (Dominan CAT Daerah)"
+
+
+def compute_filter_alami_score(item):
+    syarat_json = item.get("syarat_json")
+    jobdesc = item.get("jobdesc") or ""
+    butuh_str_int = int(item.get("butuh_str") or 0)
+    has_toefl, has_cert, has_akred = classify_syarat_flags(syarat_json, butuh_str_int)
+
+    score = 0
+    if has_toefl:
+        score += 1
+    if has_cert:
+        score += 1
+    if has_akred:
+        score += 1
+
+    ipk_str = extract_ipk_minimal(syarat_json, jobdesc)
+    max_ipk = 0.0
+    for part in ipk_str.split("/"):
+        p_clean = part.strip().replace(",", ".")
+        try:
+            max_ipk = max(max_ipk, float(p_clean))
+        except ValueError:
+            pass
+    if max_ipk >= 3.25:
+        score += 1
+
+    usia_max = item.get("usia_max")
+    kw = extract_syarat_keywords(syarat_json, butuh_str_int).lower()
+    if (usia_max is not None and int(usia_max) < 35) or ("buta warna" in kw) or ("tinggi badan" in kw):
+        score += 1
+
+    return min(score, 5)
+
+
+def build_optimalisasi_section(dash_ws, conn, pengadaan, global_ranked):
+    if conn is None or not global_ranked:
+        return
+
+    target_keys = set()
+    for it in global_ranked:
+        inst = (it.get("instansi") or "").strip()
+        jab = (it.get("nama_jabatan") or "").strip()
+        pend = (it.get("nama_pendidikan") or "").strip()
+        if inst and jab:
+            target_keys.add((inst, jab, pend))
+
+    if not target_keys:
+        return
+
+    sql = """
+        SELECT
+            instansi,
+            nama_jabatan,
+            COALESCE(nama_pendidikan, '') AS nama_pendidikan,
+            UPPER(COALESCE(jenis_formasi, 'UMUM')) AS jenis_formasi,
+            SUM(COALESCE(jumlah, 0)) AS total_kuota
+        FROM formasi
+        WHERE active = 1 AND UPPER(COALESCE(jenis_pengadaan, 'CPNS')) = UPPER(?)
+        GROUP BY instansi, nama_jabatan, COALESCE(nama_pendidikan, ''), UPPER(COALESCE(jenis_formasi, 'UMUM'))
+    """
+    grouped_opt = defaultdict(lambda: {"umum": 0, "cumlaude": 0, "disabilitas": 0, "lainnya": 0})
+    for r in conn.execute(sql, (pengadaan or "CPNS",)).fetchall():
+        key = ((r["instansi"] or "").strip(), (r["nama_jabatan"] or "").strip(), (r["nama_pendidikan"] or "").strip())
+        if key not in target_keys:
+            continue
+        jf = r["jenis_formasi"]
+        q = int(r["total_kuota"] or 0)
+        if "UMUM" in jf:
+            grouped_opt[key]["umum"] += q
+        elif "LULUSAN TERBAIK" in jf or "CUMLAUDE" in jf:
+            grouped_opt[key]["cumlaude"] += q
+        elif "DISABILITAS" in jf:
+            grouped_opt[key]["disabilitas"] += q
+        else:
+            grouped_opt[key]["lainnya"] += q
+
+    opt_rows = []
+    for (inst, jab, pend), cnts in grouped_opt.items():
+        khusus_tot = cnts["cumlaude"] + cnts["disabilitas"] + cnts["lainnya"]
+        tot_all = cnts["umum"] + khusus_tot
+        if tot_all <= 0:
+            continue
+        opt_rows.append({
+            "instansi": inst,
+            "jabatan": jab,
+            "pendidikan": pend or "-",
+            "umum": cnts["umum"],
+            "cumlaude": cnts["cumlaude"],
+            "disabilitas": cnts["disabilitas"],
+            "lainnya": cnts["lainnya"],
+            "total": tot_all,
+            "khusus": khusus_tot,
+        })
+
+    if not opt_rows:
+        return
+
+    opt_rows.sort(key=lambda x: (-x["khusus"], -x["total"], x["instansi"], x["jabatan"]))
+    display_rows = opt_rows[:20]
+
+    start_title_r = dash_ws.max_row + 2
+    hdr_r = start_title_r + 1
+    data_start_r = hdr_r + 1
+
+    sec_font = Font(name="Calibri", size=11, bold=True, color="1B365D")
+    tbl_hdr_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    zebra_fill = PatternFill(fill_type="solid", fgColor="F8FAFC")
+    white_fill = PatternFill(fill_type="solid", fgColor="FFFFFF")
+    thin_border = Border(
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+    )
+
+    dash_ws.row_dimensions[start_title_r].height = 24
+    t_cell = dash_ws.cell(
+        row=start_title_r,
+        column=2,
+        value="6. PETA POTENSI OPTIMALISASI FORMASI (UMUM VS KEBUTUHAN KHUSUS — PASAL 40 PERMENPANRB 18/2026)",
+    )
+    t_cell.font = sec_font
+
+    dash_ws.row_dimensions[hdr_r].height = 28
+    for c1_m, c2_m in ((4, 6), (7, 9), (15, 16)):
+        dash_ws.merge_cells(start_row=hdr_r, start_column=c1_m, end_row=hdr_r, end_column=c2_m)
+
+    headers = [
+        (2, "No."),
+        (3, "Instansi"),
+        (4, "Nama Jabatan"),
+        (7, "Kualifikasi Pendidikan"),
+        (10, "Umum"),
+        (11, "Cum Laude"),
+        (12, "Disabilitas"),
+        (13, "Khusus Lain"),
+        (14, "Total Unit"),
+        (15, "Potensi Limpahan Kuota"),
+    ]
+    for col_i, h_txt in headers:
+        c = dash_ws.cell(row=hdr_r, column=col_i, value=h_txt)
+        c.font = tbl_hdr_font
+        c.alignment = Alignment(
+            horizontal="center" if col_i in (2, 10, 11, 12, 13, 14, 15) else "left",
+            vertical="center",
+            wrap_text=True,
+        )
+    for col_i in range(2, 17):
+        c = dash_ws.cell(row=hdr_r, column=col_i)
+        c.fill = PatternFill(fill_type="solid", fgColor="0F766E")
+        c.border = thin_border
+
+    for idx, orow in enumerate(display_rows, start=1):
+        r = data_start_r + idx - 1
+        r_fill = zebra_fill if idx % 2 == 0 else white_fill
+        dash_ws.row_dimensions[r].height = 26
+        for c1_m, c2_m in ((4, 6), (7, 9), (15, 16)):
+            dash_ws.merge_cells(start_row=r, start_column=c1_m, end_row=r, end_column=c2_m)
+
+        status_txt = (
+            f"POTENSI LIMPAHAN (+{orow['khusus']} Khusus)"
+            if orow["khusus"] > 0
+            else "Murni Formasi Umum"
+        )
+        dash_ws.cell(row=r, column=2, value=idx).number_format = "#,##0"
+        dash_ws.cell(row=r, column=3, value=orow["instansi"])
+        dash_ws.cell(row=r, column=4, value=orow["jabatan"])
+        dash_ws.cell(row=r, column=7, value=orow["pendidikan"])
+        dash_ws.cell(row=r, column=10, value=orow["umum"]).number_format = "#,##0"
+        dash_ws.cell(row=r, column=11, value=orow["cumlaude"]).number_format = "#,##0"
+        dash_ws.cell(row=r, column=12, value=orow["disabilitas"]).number_format = "#,##0"
+        dash_ws.cell(row=r, column=13, value=orow["lainnya"]).number_format = "#,##0"
+        dash_ws.cell(row=r, column=14, value=orow["total"]).number_format = "#,##0"
+        dash_ws.cell(row=r, column=15, value=status_txt)
+
+        for col_i in range(2, 17):
+            cell = dash_ws.cell(row=r, column=col_i)
+            cell.fill = r_fill
+            cell.border = thin_border
+            if col_i == 15:
+                cell.font = Font(
+                    name="Calibri",
+                    size=10,
+                    bold=True,
+                    color="15803D" if orow["khusus"] > 0 else "64748B",
+                )
+                if orow["khusus"] > 0:
+                    cell.fill = PatternFill(fill_type="solid", fgColor="DCFCE7")
+            elif col_i in (3, 14):
+                cell.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+            else:
+                cell.font = Font(name="Calibri", size=10, color="1E293B")
+
+            if col_i in (2, 10, 11, 12, 13, 14, 15):
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+
+def build_simulasi_sheet(wb, global_ranked, scrape_display, col_map_master):
+    if "Simulasi Pilihan" in wb.sheetnames:
+        del wb["Simulasi Pilihan"]
+    sim_ws = wb.create_sheet(title="Simulasi Pilihan", index=2)
+    sim_ws.views.sheetView[0].showGridLines = True
+
+    add_sheet_nav_bar(
+        sim_ws,
+        8,
+        f"SIMULASI 5 FORMASI INCARAN & KALKULATOR INTEGRASI NILAI (SKD 40% + SKB 60%)  |  Data Scrape: {scrape_display}",
+    )
+
+    widths = {"A": 3, "B": 30, "C": 26, "D": 26, "E": 26, "F": 26, "G": 26, "H": 28}
+    for col_l, w in widths.items():
+        sim_ws.column_dimensions[col_l].width = w
+
+    thin_border = Border(
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+    )
+    hdr_fill = PatternFill(fill_type="solid", fgColor="1B365D")
+    sub_fill = PatternFill(fill_type="solid", fgColor="0F766E")
+    input_fill = PatternFill(fill_type="solid", fgColor="FEF9C3")
+    zebra_fill = PatternFill(fill_type="solid", fgColor="F8FAFC")
+    white_fill = PatternFill(fill_type="solid", fgColor="FFFFFF")
+    result_fill = PatternFill(fill_type="solid", fgColor="EDE9FE")
+
+    sim_ws.row_dimensions[2].height = 8
+    sim_ws.row_dimensions[3].height = 24
+    t1 = sim_ws.cell(row=3, column=2, value="1. PERBANDINGAN 5 FORMASI INCARAN (PILIH NOMOR BARIS DARI TAB 'SEMUA FORMASI')")
+    t1.font = Font(name="Calibri", size=11, bold=True, color="1B365D")
+
+    sim_ws.row_dimensions[4].height = 28
+    sim_ws.cell(row=4, column=2, value="Parameter Perbandingan").font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    sim_ws.cell(row=4, column=2).fill = hdr_fill
+    sim_ws.cell(row=4, column=2).border = thin_border
+    sim_ws.cell(row=4, column=2).alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+    for p_idx in range(1, 6):
+        c = sim_ws.cell(row=4, column=2 + p_idx, value=f"Pilihan #{p_idx}")
+        c.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        c.fill = hdr_fill
+        c.border = thin_border
+        c.alignment = Alignment(horizontal="center", vertical="center")
+
+    note_hdr = sim_ws.cell(row=4, column=8, value="Catatan Strategis")
+    note_hdr.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    note_hdr.fill = sub_fill
+    note_hdr.border = thin_border
+    note_hdr.alignment = Alignment(horizontal="center", vertical="center")
+
+    n_master = len(global_ranked)
+    last_master_r = DATA_START_ROW + n_master - 1
+
+    # Helper daftar nomor baris valid di kolom Z untuk Data Validation dropdown
+    sim_ws.column_dimensions["Z"].hidden = True
+    for idx_r in range(n_master):
+        sim_ws.cell(row=DATA_START_ROW + idx_r, column=26, value=DATA_START_ROW + idx_r)
+
+    # Baris 5: Input Nomor Baris 'Semua Formasi' (default: Top 5 berdasar skor gabungan)
+    ranked_by_score = sorted(
+        enumerate(global_ranked, start=DATA_START_ROW),
+        key=lambda pair: (-pair[1].get("_preview_score", 0.0), pair[0]),
+    )
+    default_rows = [pair[0] for pair in ranked_by_score[:5]]
+    while len(default_rows) < 5:
+        default_rows.append(DATA_START_ROW)
+
+    sim_ws.row_dimensions[5].height = 26
+    lbl5 = sim_ws.cell(row=5, column=2, value="Nomor Baris ('Semua Formasi')")
+    lbl5.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    lbl5.fill = input_fill
+    lbl5.border = thin_border
+    lbl5.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+    dv = DataValidation(
+        type="list",
+        formula1=f"=$Z${DATA_START_ROW}:$Z${last_master_r}",
+        allow_blank=False,
+    )
+    sim_ws.add_data_validation(dv)
+
+    for p_idx in range(5):
+        cell = sim_ws.cell(row=5, column=3 + p_idx, value=default_rows[p_idx])
+        cell.font = Font(name="Calibri", size=11, bold=True, color="1D4ED8")
+        cell.fill = input_fill
+        cell.border = thin_border
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        dv.add(cell)
+
+    n5 = sim_ws.cell(row=5, column=8, value="Klik sel kuning untuk ganti baris formasi")
+    n5.font = Font(name="Calibri", size=9, italic=True, color="475569")
+    n5.fill = input_fill
+    n5.border = thin_border
+    n5.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+    spec_rows = [
+        ("Instansi", col_map_master["Instansi"], "@", "Bobot pertimbangan unit kerja"),
+        ("Jabatan", col_map_master["Jabatan"], "@", "Nama jabatan fungsional/pelaksana"),
+        ("Jenis Formasi", col_map_master["Jenis Formasi"], "@", "Umum / Lulusan Terbaik / Disabilitas"),
+        ("Lokasi Penempatan", col_map_master["Lokasi Penempatan"], "@", "Unit kerja penempatan"),
+        ("Penempatan", col_map_master["Penempatan"], "@", "Pusat vs Daerah"),
+        ("Kuota Kebutuhan", col_map_master["Kebutuhan"], '#,##0" orang"', "Jumlah kursi formasi"),
+        ("Tiket SKB (3x)", col_map_master["Tiket SKB (3x)"], '#,##0" peserta"', "Batas peserta lolos SKD ke SKB"),
+        ("Jml Prodi", col_map_master["Jml Prodi"], '#,##0" prodi"', "Makin sedikit makin kecil persaingan"),
+        ("Estimasi Gaji", col_map_master["Estimasi Gaji"], "@", "Rentang penghasilan bulanan"),
+        ("Batas Usia (Thn)", col_map_master["Batas Usia (Thn)"], '#,##0" thn"', "Maksimal usia pelamar"),
+        ("Ikatan Dinas", col_map_master["Ikatan Dinas"], "@", "Durasi wajib mengabdi tanpa pindah"),
+        ("Struktur SKB Terdeteksi", col_map_master["Struktur SKB Terdeteksi"], "@", "Komponen tes SKB (bobot 60%)"),
+        ("Skor Filter Alami (0-5)", col_map_master["Skor Filter Alami (0-5)"], '0" / 5"', "Hambatan syarat administrasi"),
+        ("Skor Peluang & Gaji (0-100)", col_map_master["Skor Peluang & Gaji (0-100)"], "0.0", "Indeks komposit gaji, kuota & prodi"),
+    ]
+
+    for offset, (label, m_col, num_fmt, hint) in enumerate(spec_rows):
+        r = 6 + offset
+        is_highlight = label == "Skor Peluang & Gaji (0-100)"
+        r_fill = result_fill if is_highlight else (zebra_fill if offset % 2 == 1 else white_fill)
+        sim_ws.row_dimensions[r].height = 28 if label in ("Lokasi Penempatan", "Struktur SKB Terdeteksi", "Jabatan") else 24
+
+        c_lbl = sim_ws.cell(row=r, column=2, value=label)
+        c_lbl.font = Font(name="Calibri", size=10, bold=True, color="5B21B6" if is_highlight else "0F172A")
+        c_lbl.fill = r_fill
+        c_lbl.border = thin_border
+        c_lbl.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+        for p_idx in range(5):
+            col_let = get_column_letter(3 + p_idx)
+            formula = f"=IFERROR(INDEX('Semua Formasi'!${m_col}${DATA_START_ROW}:${m_col}${last_master_r}, {col_let}$5 - {DATA_START_ROW - 1}), \"-\")"
+            c_val = sim_ws.cell(row=r, column=3 + p_idx, value=formula)
+            c_val.font = Font(
+                name="Calibri",
+                size=11 if is_highlight else 10,
+                bold=is_highlight or label in ("Instansi", "Kuota Kebutuhan", "Tiket SKB (3x)", "Estimasi Gaji"),
+                color="5B21B6" if is_highlight else "0F172A",
+            )
+            c_val.number_format = num_fmt
+            c_val.fill = r_fill
+            c_val.border = thin_border
+            c_val.alignment = Alignment(
+                horizontal="center" if num_fmt != "@" or label in ("Jenis Formasi", "Penempatan") else "left",
+                vertical="center",
+                wrap_text=True,
+            )
+
+        c_hint = sim_ws.cell(row=r, column=8, value=hint)
+        c_hint.font = Font(name="Calibri", size=9, italic=True, color="475569")
+        c_hint.fill = r_fill
+        c_hint.border = thin_border
+        c_hint.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+    # Bagian 2: Kalkulator Integrasi SKD (40%) + SKB (60%)
+    calc_title_r = 6 + len(spec_rows) + 2
+    sim_ws.row_dimensions[calc_title_r].height = 24
+    t2 = sim_ws.cell(row=calc_title_r, column=2, value="2. KALKULATOR SIMULASI NILAI AKHIR INTEGRASI (SKD 40% + SKB 60%)")
+    t2.font = Font(name="Calibri", size=11, bold=True, color="1B365D")
+
+    calc_hdr_r = calc_title_r + 1
+    sim_ws.row_dimensions[calc_hdr_r].height = 26
+    for c_i, h_t in ((2, "Komponen Nilai"), (3, "Target / Simulasi Anda"), (4, "Ambang Batas / Maks"), (5, "Keterangan Aturan")):
+        c = sim_ws.cell(row=calc_hdr_r, column=c_i, value=h_t)
+        c.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        c.fill = sub_fill
+        c.border = thin_border
+        c.alignment = Alignment(horizontal="center" if c_i in (3, 4) else "left", vertical="center", indent=1 if c_i == 2 else 0)
+    sim_ws.merge_cells(start_row=calc_hdr_r, start_column=5, end_row=calc_hdr_r, end_column=8)
+    for c_i in range(6, 9):
+        sim_ws.cell(row=calc_hdr_r, column=c_i).fill = sub_fill
+        sim_ws.cell(row=calc_hdr_r, column=c_i).border = thin_border
+
+    r_twk = calc_hdr_r + 1
+    r_tiu = r_twk + 1
+    r_tkp = r_tiu + 1
+    r_skd_tot = r_tkp + 1
+    r_skd_pg = r_skd_tot + 1
+    r_skd_100 = r_skd_pg + 1
+    r_skb_cat = r_skd_100 + 1
+    r_skb_non = r_skb_cat + 1
+    r_skb_w = r_skb_non + 1
+    r_skb_100 = r_skb_w + 1
+    r_final = r_skb_100 + 1
+
+    calc_defs = [
+        (r_twk, "Skor TWK (Tes Wawasan Kebangsaan)", 105, "PG: 65 | Maks: 150", "30 soal x 5 poin", True, "#,##0"),
+        (r_tiu, "Skor TIU (Tes Intelegensia Umum)", 140, "PG: 80 (Cum Laude: 85) | Maks: 175", "35 soal x 5 poin", True, "#,##0"),
+        (r_tkp, "Skor TKP (Tes Karakteristik Pribadi)", 195, "PG: 166 | Maks: 225", "45 soal x 1-5 poin", True, "#,##0"),
+        (r_skd_tot, "Total Skor SKD Mentah", f"=SUM(C{r_twk}:C{r_tkp})", "Maks: 550", "Akumulasi TWK + TIU + TKP", False, "#,##0"),
+        (r_skd_pg, "Status Passing Grade SKD (Jalur Umum)", f'=IF(AND(C{r_twk}>=65,C{r_tiu}>=80,C{r_tkp}>=166),"LULUS AMBANG BATAS","TIDAK LULUS PG")', "Wajib Lulus Ketiganya", "Syarat masuk pemeringkatan 3x kuota", False, "@"),
+        (r_skd_100, "Skor SKD Terkonversi (Skala 100)", f"=ROUND((C{r_skd_tot}/550)*100, 2)", "Bobot Akhir: 40%", "Kontribusi SKD = 40% x Skor SKD Skala 100", False, "0.00"),
+        (r_skb_cat, "Skor SKB CAT BKN (Skala 100)", 78.0, "Skala 0 - 100", "Ujian utama berbasis CAT BKN", True, "0.00"),
+        (r_skb_non, "Skor SKB Tambahan Non-CAT (Skala 100)", 82.0, "Skala 0 - 100", "Isi 0 jika instansi hanya memakai CAT BKN", True, "0.00"),
+        (r_skb_w, "Bobot SKB Non-CAT (%)", 0.0, "0% - 50%", "0% jika murni CAT; maks 50% (PermenPANRB 18/2026)", True, "0%"),
+        (r_skb_100, "Skor SKB Gabungan (Skala 100)", f"=ROUND(C{r_skb_cat}*(1-C{r_skb_w}) + C{r_skb_non}*C{r_skb_w}, 2)", "Bobot Akhir: 60%", "Gabungan proporsional CAT + Non-CAT", False, "0.00"),
+        (r_final, "NILAI AKHIR INTEGRASI (SKD 40% + SKB 60%)", f"=ROUND(C{r_skd_100}*0.40 + C{r_skb_100}*0.60, 2)", "Skala 0 - 100", "Penentu kelulusan akhir CPNS", False, "0.00"),
+    ]
+
+    for r, lbl, val, pg_txt, desc_txt, is_in, n_fmt in calc_defs:
+        sim_ws.row_dimensions[r].height = 25 if r != r_final else 29
+        sim_ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=8)
+        fill_use = result_fill if r == r_final else (input_fill if is_in else white_fill)
+
+        c2 = sim_ws.cell(row=r, column=2, value=lbl)
+        c2.font = Font(name="Calibri", size=11 if r == r_final else 10, bold=(r in (r_skd_tot, r_skd_pg, r_skd_100, r_skb_100, r_final)), color="5B21B6" if r == r_final else "0F172A")
+        c2.fill = fill_use
+        c2.border = thin_border
+        c2.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+        c3 = sim_ws.cell(row=r, column=3, value=val)
+        c3.font = Font(name="Calibri", size=12 if r == r_final else 10, bold=True, color="5B21B6" if r == r_final else ("1D4ED8" if is_in else "0F172A"))
+        c3.fill = fill_use
+        c3.border = thin_border
+        c3.number_format = n_fmt
+        c3.alignment = Alignment(horizontal="center", vertical="center")
+
+        c4 = sim_ws.cell(row=r, column=4, value=pg_txt)
+        c4.font = Font(name="Calibri", size=10, color="334155")
+        c4.fill = fill_use
+        c4.border = thin_border
+        c4.alignment = Alignment(horizontal="center", vertical="center")
+
+        c5 = sim_ws.cell(row=r, column=5, value=desc_txt)
+        c5.font = Font(name="Calibri", size=9, italic=True, color="475569")
+        c5.fill = fill_use
+        c5.border = thin_border
+        c5.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        for c_extra in range(6, 9):
+            sim_ws.cell(row=r, column=c_extra).fill = fill_use
+            sim_ws.cell(row=r, column=c_extra).border = thin_border
+
+
+def append_advanced_analytics(wb, conn, pengadaan, global_ranked, scrape_display):
+    if not global_ranked:
+        return
+
+    max_gaji_global = max(
+        (int(x.get("gaji_max") or x.get("gaji_min") or 0) for x in global_ranked),
+        default=1,
+    ) or 1
+
+    # Siapkan peta metadata per sheet (instansi sheets + Semua Formasi + Prioritas)
+    sheet_items_map = {"Semua Formasi": global_ranked}
+    by_sheet = defaultdict(list)
+    for it in global_ranked:
+        if it.get("_sheet_name"):
+            by_sheet[it["_sheet_name"]].append(it)
+    for sname, s_items in by_sheet.items():
+        sheet_items_map[sname] = s_items
+
+    for sname in wb.sheetnames:
+        if sname.startswith("Prioritas"):
+            prio_ws = wb[sname]
+            prio_items = []
+            for r in range(DATA_START_ROW, prio_ws.max_row + 1):
+                inst_v = prio_ws.cell(row=r, column=1).value
+                jab_v = prio_ws.cell(row=r, column=2).value
+                lok_v = prio_ws.cell(row=r, column=9).value
+                matched = next(
+                    (x for x in global_ranked if x.get("instansi") == inst_v and x.get("nama_jabatan") == jab_v and x.get("lokasi") == lok_v),
+                    global_ranked[min(r - DATA_START_ROW, len(global_ranked) - 1)],
+                )
+                prio_items.append(matched)
+            sheet_items_map[sname] = prio_items
+
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    header_fill = PatternFill(fill_type="solid", fgColor="1B365D")
+    header_border = Border(bottom=Side(style="medium", color="1B365D"))
+    thin_side = Side(style="thin", color="D9D9D9")
+    row_border = Border(bottom=thin_side, right=thin_side)
+
+    col_map_master = {}
+    new_cols = [
+        ("Batas Usia (Thn)", 15),
+        ("Ikatan Dinas", 26),
+        ("Struktur SKB Terdeteksi", 30),
+        ("Skor Filter Alami (0-5)", 18),
+        ("Skor Peluang & Gaji (0-100)", 21),
+    ]
+
+    for sname, s_items in sheet_items_map.items():
+        if sname not in wb.sheetnames:
+            continue
+        ws = wb[sname]
+        header_row = DATA_START_ROW - 1
+        old_max_col = ws.max_column
+
+        existing_headers = {}
+        for c_i in range(1, old_max_col + 1):
+            val = str(ws.cell(row=header_row, column=c_i).value or "").strip()
+            if val:
+                existing_headers[val] = get_column_letter(c_i)
+
+        gaji_col = existing_headers.get("Estimasi Gaji", "H")
+        tiket_col = existing_headers.get("Tiket SKB (3x)", "R")
+        prodi_col = existing_headers.get("Jml Prodi", "S")
+
+        # Unmerge row 1 nav bar agar lebar bar mengikuti kolom baru
+        for rng in list(ws.merged_cells.ranges):
+            if rng.min_row == 1 and rng.max_row == 1 and rng.min_col == 3:
+                ws.unmerge_cells(str(rng))
+
+        start_new_col = old_max_col + 1
+        for idx_nc, (h_title, col_w) in enumerate(new_cols):
+            c_idx = start_new_col + idx_nc
+            c_let = get_column_letter(c_idx)
+            ws.column_dimensions[c_let].width = col_w
+            h_cell = ws.cell(row=header_row, column=c_idx, value=h_title)
+            h_cell.font = header_font
+            h_cell.fill = header_fill
+            h_cell.border = header_border
+            h_cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            existing_headers[h_title] = c_let
+
+        new_max_col = old_max_col + len(new_cols)
+        new_last_let = get_column_letter(new_max_col)
+        ws.merge_cells(start_row=1, start_column=3, end_row=1, end_column=new_max_col)
+        ctx_fill = PatternFill(fill_type="solid", fgColor="F8FAFC")
+        ctx_border = Border(bottom=Side(style="thin", color="CBD5E1"))
+        for c_i in range(3, new_max_col + 1):
+            c1_cell = ws.cell(row=1, column=c_i)
+            c1_cell.fill = ctx_fill
+            c1_cell.border = ctx_border
+
+        last_data_r = DATA_START_ROW + len(s_items) - 1
+        usia_let = existing_headers["Batas Usia (Thn)"]
+        ikatan_let = existing_headers["Ikatan Dinas"]
+        skb_let = existing_headers["Struktur SKB Terdeteksi"]
+        filter_let = existing_headers["Skor Filter Alami (0-5)"]
+        score_let = existing_headers["Skor Peluang & Gaji (0-100)"]
+
+        max_tiket_sheet = max((int(it.get("jumlah") or 0) * 3 for it in s_items), default=1) or 1
+
+        for idx_it, item in enumerate(s_items):
+            r = DATA_START_ROW + idx_it
+            u_max = item.get("usia_max")
+            u_val = int(u_max) if u_max is not None else "-"
+            ikatan_val = extract_ikatan_dinas(item.get("syarat_json"), item.get("jobdesc") or "")
+            skb_val = extract_struktur_skb(
+                item.get("syarat_json"),
+                item.get("jobdesc") or "",
+                item.get("_tipe_penempatan") or "Pusat",
+            )
+            f_score = compute_filter_alami_score(item)
+
+            # Simpan preview score untuk default Simulasi Pilihan
+            g_num = int(item.get("gaji_max") or item.get("gaji_min") or 0)
+            t_num = int(item.get("jumlah") or 0) * 3
+            p_num = max(len([p for p in str(item.get("nama_pendidikan") or "").split("|") if p.strip()]), 1)
+            item["_preview_score"] = round(
+                100.0 * (
+                    0.40 * (g_num / max_gaji_global)
+                    + 0.30 * (t_num / max_tiket_sheet)
+                    + 0.20 * (1.0 / p_num)
+                    + 0.10 * (f_score / 5.0)
+                ),
+                1,
+            )
+
+            score_formula = (
+                f'=ROUND(100*('
+                f'0.4*IFERROR(VALUE(TRIM(SUBSTITUTE(SUBSTITUTE(RIGHT(SUBSTITUTE({gaji_col}{r},"–",REPT(" ",100)),100),"Rp",""),".","")))/{max_gaji_global},0)'
+                f'+0.3*IFERROR({tiket_col}{r}/MAX(${tiket_col}${DATA_START_ROW}:${tiket_col}${last_data_r}),0)'
+                f'+0.2*IFERROR(1/MAX({prodi_col}{r},1),0)'
+                f'+0.1*IFERROR({filter_let}{r}/5,0)),1)'
+            )
+
+            c_u = ws.cell(row=r, column=start_new_col, value=u_val)
+            c_u.font = Font(name="Calibri", size=11, bold=True, color="B91C1C" if (isinstance(u_val, int) and u_val < 35) else "0F172A")
+            if isinstance(u_val, int):
+                c_u.number_format = '#,##0" thn"'
+            c_u.alignment = Alignment(horizontal="center", vertical="center")
+            c_u.border = row_border
+
+            c_ik = ws.cell(row=r, column=start_new_col + 1, value=ikatan_val)
+            c_ik.font = Font(name="Calibri", size=10, bold=("10" in ikatan_val), color="1E293B")
+            c_ik.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c_ik.border = row_border
+
+            c_sk = ws.cell(row=r, column=start_new_col + 2, value=skb_val)
+            c_sk.font = Font(name="Calibri", size=10, bold=("+" in skb_val), color="0F766E" if "+" in skb_val else "334155")
+            c_sk.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            c_sk.border = row_border
+
+            c_fa = ws.cell(row=r, column=start_new_col + 3, value=f_score)
+            c_fa.font = Font(name="Calibri", size=11, bold=True, color="15803D" if f_score >= 3 else "475569")
+            c_fa.number_format = '0" / 5"'
+            c_fa.alignment = Alignment(horizontal="center", vertical="center")
+            c_fa.border = row_border
+
+            c_sc = ws.cell(row=r, column=start_new_col + 4, value=score_formula)
+            c_sc.font = Font(name="Calibri", size=11, bold=True, color="5B21B6")
+            c_sc.number_format = "0.0"
+            c_sc.alignment = Alignment(horizontal="center", vertical="center")
+            c_sc.border = row_border
+
+        # Conditional Formatting untuk Batas Usia (<35) dan Skor Peluang & Gaji
+        ws.conditional_formatting.add(
+            f"{usia_let}{DATA_START_ROW}:{usia_let}{last_data_r}",
+            CellIsRule(operator="lessThan", formula=["35"], fill=PatternFill(fill_type="solid", fgColor="FEE2E2")),
+        )
+        ws.conditional_formatting.add(
+            f"{score_let}{DATA_START_ROW}:{score_let}{last_data_r}",
+            CellIsRule(operator="greaterThanOrEqual", formula=["65"], fill=PatternFill(fill_type="solid", fgColor="DCFCE7")),
+        )
+        ws.conditional_formatting.add(
+            f"{score_let}{DATA_START_ROW}:{score_let}{last_data_r}",
+            CellIsRule(operator="between", formula=["45", "64.9"], fill=PatternFill(fill_type="solid", fgColor="FEF9C3")),
+        )
+
+        ws.auto_filter.ref = f"A{header_row}:{new_last_let}{last_data_r}"
+
+        if sname == "Semua Formasi":
+            col_map_master = existing_headers
+
+    # Bangun Section 6 (Peta Optimalisasi Pasal 40) di Dashboard & sheet Simulasi Pilihan
+    if "Dashboard" in wb.sheetnames:
+        build_optimalisasi_section(wb["Dashboard"], conn, pengadaan, global_ranked)
+    if col_map_master:
+        build_simulasi_sheet(wb, global_ranked, scrape_display, col_map_master)
+
+
+def openpyxl_col_idx(col_letter):
+    from openpyxl.utils import column_index_from_string
+    return column_index_from_string(col_letter)
+
+
+def export_to_excel(out_path, rows, filter_summary, scrape_display, export_display, geo_filter=None, conn=None, pengadaan="CPNS"):
     enriched_rows = []
     wilayah_agg = defaultdict(lambda: {"kuota": 0, "paket": 0, "tipe": "Daerah"})
     jab_agg = defaultdict(
@@ -2831,6 +3524,7 @@ def export_to_excel(out_path, rows, filter_summary, scrape_display, export_displ
     )
     from ig_bkn_stats import append_ig_bkn_to_dashboard
     append_ig_bkn_to_dashboard(wb)
+    append_advanced_analytics(wb, conn, pengadaan, global_ranked, scrape_display)
     wb.save(out_path)
     return len(grouped), len(rows), len(wilayah_infos), len(jabatan_infos), priority_tab_name
 
@@ -3021,6 +3715,8 @@ def main():
             scrape_display,
             export_display,
             geo_filter=active_geo_for_tab,
+            conn=conn,
+            pengadaan=args.pengadaan,
         )
 
         # Auto-archive file FORMASI_*.xlsx lama ke exports/archive/ (sisakan 4 file terbaru)
@@ -3051,7 +3747,7 @@ def main():
             f"({wilayah_count} wilayah, {jabatan_count} jenis jabatan) ke: {out_path}"
         )
         prio_label = f", {priority_tab_name}" if priority_tab_name else ""
-        print(f"Tab tersedia       : Dashboard, Semua Formasi{prio_label}, + {instansi_count} sheet instansi")
+        print(f"Tab tersedia       : Dashboard, Semua Formasi, Simulasi Pilihan{prio_label}, + {instansi_count} sheet instansi")
         print(f"Tanggal Scrape BKN : {scrape_display}")
         if moved_count:
             print(f"Arsip Otomatis     : {moved_count} file Excel lama dipindahkan ke exports/archive/")
