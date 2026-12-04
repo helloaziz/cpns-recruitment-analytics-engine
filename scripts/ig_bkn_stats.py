@@ -9,34 +9,34 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-IG_BKN_UPDATED_AT = "01 Desember 2026 Pukul 09.49 WIB"
-IG_BKN_TOTAL_PELAMAR = 297061
-IG_BKN_TOTAL_SUBMIT = 65389
+IG_BKN_UPDATED_AT = "04 Desember 2026 Pukul 11.00 WIB"
+IG_BKN_TOTAL_PELAMAR = 570546
+IG_BKN_TOTAL_SUBMIT = 191426
 
 # Format: (Nama Instansi sesuai IG BKN, Jumlah Pelamar, Jumlah Submit)
 IG_BKN_INSTANSI_STATS = [
-    ("Kementerian Kehutanan", 54657, 13281),
-    ("Kementerian Hukum", 46526, 14292),
-    ("Kementerian Hak Asasi Manusia", 32669, 9430),
-    ("Badan Pemeriksa Keuangan", 21658, 4308),
-    ("Kementerian Koperasi", 21476, 6152),
-    ("Badan Pengawasan Keuangan dan Pembangunan", 20251, 5623),
-    ("Mahkamah Agung RI", 19783, 914),
-    ("Badan Siber dan Sandi Negara", 14923, 1686),
-    ("Kementerian Imigrasi dan Pemasyarakatan", 11804, 1231),
-    ("Badan Gizi Nasional", 10779, 1515),
-    ("Kementerian Kelautan dan Perikanan", 9284, 2426),
-    ("Kementerian Pertanian", 9045, 1704),
-    ("Kepolisian Negara", 6027, 495),
-    ("Badan Pusat Statistik", 4991, 695),
-    ("Kementerian Keuangan", 4538, 944),
-    ("Kementerian Kesehatan", 2295, 194),
-    ("Kementerian Agama", 2101, 291),
-    ("Kejaksaan Republik Indonesia", 1761, 61),
-    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 1579, 139),
-    ("Kementerian Pendidikan Dasar dan Menengah", 475, 4),
-    ("Badan Intelijen Negara", 329, 4),
-    ("Kementerian Luar Negeri", 110, 0),
+    ("Kementerian Kehutanan", 97788, 36262),
+    ("Kementerian Hukum", 67288, 28817),
+    ("Kementerian Hak Asasi Manusia", 51403, 21761),
+    ("Kementerian Imigrasi dan Pemasyarakatan", 62059, 20454),
+    ("Badan Pengawasan Keuangan dan Pembangunan", 29724, 11784),
+    ("Kementerian Koperasi", 27315, 11208),
+    ("Kementerian Pertanian", 26942, 9456),
+    ("Badan Pusat Statistik", 28378, 9191),
+    ("Badan Pemeriksa Keuangan", 25861, 7770),
+    ("Kementerian Kelautan dan Perikanan", 16415, 6169),
+    ("Badan Gizi Nasional", 21353, 5639),
+    ("Kementerian Keuangan", 11426, 4093),
+    ("Mahkamah Agung RI", 29982, 4013),
+    ("Kementerian Kesehatan", 12074, 3577),
+    ("Kementerian Pendidikan Dasar dan Menengah", 18442, 3242),
+    ("Kementerian Agama", 8395, 3049),
+    ("Kepolisian Negara", 8329, 1698),
+    ("Badan Siber dan Sandi Negara", 16337, 1426),
+    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 4641, 1024),
+    ("Kejaksaan Republik Indonesia", 2811, 345),
+    ("Kementerian Luar Negeri", 1620, 294),
+    ("Badan Intelijen Negara", 1963, 154),
 ]
 
 
