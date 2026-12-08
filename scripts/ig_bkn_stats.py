@@ -9,35 +9,37 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-IG_BKN_UPDATED_AT = "04 Desember 2026 Pukul 11.00 WIB"
-IG_BKN_TOTAL_PELAMAR = 570546
-IG_BKN_TOTAL_SUBMIT = 191426
+IG_BKN_UPDATED_AT = "08 Desember 2026 Pukul 09.30 WIB"
 
 # Format: (Nama Instansi sesuai IG BKN, Jumlah Pelamar, Jumlah Submit)
 IG_BKN_INSTANSI_STATS = [
-    ("Kementerian Kehutanan", 97788, 36262),
-    ("Kementerian Hukum", 67288, 28817),
-    ("Kementerian Hak Asasi Manusia", 51403, 21761),
-    ("Kementerian Imigrasi dan Pemasyarakatan", 62059, 20454),
-    ("Badan Pengawasan Keuangan dan Pembangunan", 29724, 11784),
-    ("Kementerian Koperasi", 27315, 11208),
-    ("Kementerian Pertanian", 26942, 9456),
-    ("Badan Pusat Statistik", 28378, 9191),
-    ("Badan Pemeriksa Keuangan", 25861, 7770),
-    ("Kementerian Kelautan dan Perikanan", 16415, 6169),
-    ("Badan Gizi Nasional", 21353, 5639),
-    ("Kementerian Keuangan", 11426, 4093),
-    ("Mahkamah Agung RI", 29982, 4013),
-    ("Kementerian Kesehatan", 12074, 3577),
-    ("Kementerian Pendidikan Dasar dan Menengah", 18442, 3242),
-    ("Kementerian Agama", 8395, 3049),
-    ("Kepolisian Negara", 8329, 1698),
-    ("Badan Siber dan Sandi Negara", 16337, 1426),
-    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 4641, 1024),
-    ("Kejaksaan Republik Indonesia", 2811, 345),
-    ("Kementerian Luar Negeri", 1620, 294),
-    ("Badan Intelijen Negara", 1963, 154),
+    ("Kementerian Kehutanan", 146865, 64802),
+    ("Kementerian Imigrasi dan Pemasyarakatan", 114674, 48644),
+    ("Kementerian Hukum", 92694, 45923),
+    ("Kementerian Hak Asasi Manusia", 73630, 36008),
+    ("Badan Pusat Statistik", 59562, 24457),
+    ("Kementerian Pertanian", 47054, 20119),
+    ("Mahkamah Agung RI", 41532, 7781),
+    ("Badan Pengawasan Keuangan dan Pembangunan", 41156, 18834),
+    ("Kementerian Pendidikan Dasar dan Menengah", 37433, 9649),
+    ("Kementerian Koperasi", 34138, 16193),
+    ("Badan Gizi Nasional", 33413, 11234),
+    ("Badan Pemeriksa Keuangan", 31255, 11451),
+    ("Kementerian Kelautan dan Perikanan", 25172, 11084),
+    ("Kementerian Kesehatan", 20608, 7843),
+    ("Kementerian Keuangan", 19279, 8350),
+    ("Badan Siber dan Sandi Negara", 18192, 2352),
+    ("Kementerian Agama", 15234, 6748),
+    ("Kepolisian Negara", 10646, 2760),
+    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 8549, 2745),
+    ("Kementerian Pendidikan Tinggi, Sains, dan Teknologi", 4698, 573),
+    ("Kejaksaan Republik Indonesia", 4211, 736),
+    ("Badan Intelijen Negara", 3555, 399),
+    ("Kementerian Luar Negeri", 3033, 766),
 ]
+
+IG_BKN_TOTAL_PELAMAR = sum(x[1] for x in IG_BKN_INSTANSI_STATS)
+IG_BKN_TOTAL_SUBMIT = sum(x[2] for x in IG_BKN_INSTANSI_STATS)
 
 
 def _load_db_kuota_map():
@@ -61,6 +63,7 @@ def _match_kuota(ig_name, kuota_map):
         return kuota_map[key]
     aliases = {
         "KEPOLISIAN NEGARA": "KEPOLISIAN NEGARA REPUBLIK INDONESIA",
+        "KEMENTERIAN PENDIDIKAN TINGGI, SAINS, DAN TEKNOLOGI": "KEMENTERIAN PENDIDIKAN TINGGI, SAINS DAN TEKNOLOGI",
         "KEMENTERIAN KEPENDUDUKAN DAN PEMBANGUNAN KELUARGA/BADAN KEPENDUDUKAN DAN KELUARGA BERENCANA NASIONAL": "KEMENTERIAN KEPENDUDUKAN DAN PEMBANGUNAN KELUARGA",
     }
     alt = aliases.get(key)
@@ -595,7 +598,7 @@ def append_ig_bkn_to_dashboard(wb):
         ws.row_dimensions[tot_row].height = 22
         _style_merged_range(ws, tot_row, 2, 2, value="", font=font_tot, fill=fill_total, border=border_cell)
         _style_merged_range(
-            ws, tot_row, 3, 7, value="TOTAL (22 INSTANSI IG BKN)", font=font_tot, fill=fill_total, border=border_cell,
+            ws, tot_row, 3, 7, value=f"TOTAL ({len(IG_BKN_INSTANSI_STATS)} INSTANSI IG BKN)", font=font_tot, fill=fill_total, border=border_cell,
             alignment=Alignment(horizontal="left", vertical="center"),
         )
         _style_merged_range(
