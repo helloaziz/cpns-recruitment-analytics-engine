@@ -1,180 +1,126 @@
-# CPNS 2026 Formasi Scraper & Monitor
+# CPNS 2026 Formasi Scraper & Recruitment Analytics Engine
 
-Alat pemantau, penyaring, dan pengekspor data formasi **CPNS 2026 (SSCASN BKN)** berbasis Python dan SQLite. Proyek ini dirancang khusus untuk memantau katalog formasi publik secara aman tanpa menyentuh endpoint pasca-login (aman bagi akun/NIK pribadi).
+Sistem **ETL (*Extract, Transform, Load*)**, pemantau perubahan katalog formasi secara historis, serta mesin analitik peluang berbasis **Python**, **SQLite**, dan **OpenPyXL** untuk data seleksi CPNS 2026 (SSCASN BKN).
 
-## Ringkasan Fitur
+Proyek ini dirancang khusus untuk mengunduh katalog formasi publik secara aman tanpa menyentuh endpoint pasca-login (aman bagi akun maupun NIK pribadi), menyimpan rekam jejak perubahan data di SQLite, serta menghasilkan laporan analitik multi-sheet Excel siap pakai.
 
-* **Pemantauan Katalog Publik BKN & Auto-Discovery UUID:** Mengunduh seluruh dataset formasi dari endpoint publik SSCASN (`/portal/api/spf/<uuid>`) dalam satu permintaan terkompresi (`gzip`), serta otomatis mendeteksi URL UUID terbaru dari portal `daftar-formasi` apabila server BKN membalas `HTTP 404`.
-* **Perlindungan Anti-Ban WAF:** Dilengkapi jeda acak (*jitter*), rotasi `User-Agent`, *cache* HTTP (`ETag` / `If-Modified-Since` -> `HTTP 304`), *cooldown* 30 menit, serta *circuit breaker* otomatis (`data/.waf_lock`) selama 3–4 jam jika terkena `HTTP 403`/`429`.
-* **Pelacakan Riwayat SQLite (`data/pemantau.db`):** Mencatat setiap *snapshot* pembaruan dari BKN, mendeteksi formasi baru (`+baru`), menonaktifkan formasi yang ditarik (`-dihapus`), dan memperbarui perubahan kuota/gaji secara otomatis.
-* **Ringkasan Instan di Terminal (`./cek_ringkasan.sh`):** Menampilkan rekap kuota per instansi, jabatan, dan wilayah dalam <0,1 detik langsung dari database lokal (`0 request` ke server BKN).
-* **Ekspor Excel Interaktif (`scripts/export_excel.py`):** Menghasilkan workbook `.xlsx` lengkap dengan tab `Dashboard` (KPI & grafik dinamis), `Semua Formasi`, tab **`Prioritas - <Wilayah>`** yang menyesuaikan input terminal, tab per instansi, penanda wilayah ambigu `Cek PDF`, serta pengarsipan otomatis file Excel lama ke `exports/archive/`, serta tabel statistik pelamar nasional resmi IG BKN (`scripts/ig_bkn_stats.py`) di bagian bawah `Dashboard`.
-* **Dashboard Web Lokal (`web/`):** Antarmuka pencarian lokal berbasis `http.server` di `http://127.0.0.1:8080`.
+---
+
+## Arsitektur & Fitur Utama
+
+### 1. Mesin Scraper Publik & Perlindungan Anti-Ban (`pemantau/`)
+* **Auto-Discovery UUID Katalog Publik:** Mengunduh seluruh dataset formasi nasional (`28.683` paket formasi / `142.954` kuota) dari endpoint publik SSCASN (`/portal/api/spf/<uuid>`) dalam satu permintaan terkompresi (`gzip`), serta otomatis mendeteksi UUID terbaru apabila endpoint berubah (`HTTP 404`).
+* **WAF & Rate-Limit Safeguard:** Dilengkapi *random jitter*, rotasi `User-Agent`, validasi cache HTTP (`ETag` / `If-Modified-Since` -> `HTTP 304`), jeda *cooldown* 30 menit, serta *circuit breaker* otomatis (`data/.waf_lock`) selama 3-4 jam apabila server membalas `HTTP 403/429`.
+* **Zero-Credential Design:** Seluruh alur kerja hanya mengakses metadata publik tanpa menyimpan kredensial akun, sesi login, maupun data identitas pribadi.
+
+### 2. Data Warehouse & Pelacakan Historis SQLite (`data/pemantau.db`)
+* **Change Data Capture (CDC):** Mencatat setiap eksekusi pengambilan data pada tabel `runs` dan `changes`, mendeteksi formasi baru (`+baru`), menonaktifkan formasi yang ditarik (`-dihapus`), serta melacak perubahan kuota dan rentang gaji.
+* **Penyimpanan Snapshot Pelamar Nasional (`ig_bkn_history`):** Menyimpan data rilis statistik pelamar nasional resmi BKN lintas tanggal untuk analisis laju pendaftaran (*time-series*).
+* **Kueri Instan Offline (`./cek_ringkasan.sh`):** Menampilkan rekap kuota per instansi, jabatan, dan wilayah dalam `< 0,1 detik` langsung dari SQLite tanpa mengirim permintaan ke server BKN.
+
+### 3. Mesin Analitik Lanjutan & Laporan Excel (`scripts/`)
+Menghasilkan workbook `.xlsx` interaktif yang dilengkapi grafik dinamis, *conditional formatting*, *data validation*, serta pemodelan kuantitatif berikut:
+* **Estimasi Persaingan Riil (`Est. Rasio SKB Riil` & `Pangsa Kuota Instansi`):** Menghitung rasio pelamar yang *sudah submit* berkas dibagi kuota tiket SKB (`3x kuota`), dibobot dengan pangsa kursi formasi terhadap total kursi instansi dan tingkat keterbukaan program studi pesaing.
+* **Time-Series *Applicant Velocity* & *Sleeping Giant* Detector:** Menghitung laju pertambahan pelamar harian (`+Pelamar/Hari`) dan kecepatan submit (`+Submit/Hari`) antar-rilis BKN, menandai instansi dengan rasio submit `< 20%` (*Sleeping Giant*), serta memproyeksikan rasio akhir hingga penutupan pendaftaran.
+* **NLP / Regex *Text-Mining* Persyaratan (`Skor Filter Alami 0-100`):** Mengekstrak ambang IPK minimal, syarat bahasa asing (`TOEFL/IELTS/TOEIC`), peringkat akreditasi (`Unggul/A`), sertifikasi kompetensi/STR, batas usia maksimal, ikatan dinas, serta struktur tes SKB (CAT BKN vs Non-CAT).
+* **Indeks ROI Formasi (`0-100`) & Arbitrase Regional:** Menyusun peringkat *Hidden Gem* berdasarkan skor komposit gaji tengah, tiket SKB, eksklusivitas prodi, filter alami, dan kelonggaran instansi, serta membandingkan peluang penempatan **Pusat (Jakarta)** vs **Daerah**.
+* **Exact Unit Matching Pasal 40 (PermenPANRB 18/2026):** Mencocokkan alokasi formasi Umum dengan alokasi Kebutuhan Khusus (*Cum Laude*, Disabilitas, Putra/Putri Daerah) pada instansi, jabatan, lokasi unit, dan kualifikasi pendidikan yang persis sama sebagai indikator potensi limpahan kursi.
+* **Tab `Simulasi Pilihan`:** Perbandingan interaktif hingga 5 formasi incaran via dropdown baris disertai kalkulator integrasi nilai akhir **SKD (40%) + SKB (60%)**.
+
+---
 
 ## Struktur Proyek
 
 ```text
 .
-├── config.json             # Konfigurasi URL endpoint API, interval, & jadwal CPNS
-├── cek_ringkasan.sh        # Pintasan CLI untuk cek rekap kuota lokal (offline)
-├── update_dan_export.sh    # Skrip utama: tarik data API BKN + ekspor ke Excel
-├── requirements.txt        # Daftar dependensi Python
-├── pemantau/               # Mesin inti scraper, scheduler, HTTP server, & SQLite store
+├── config.json                  # Konfigurasi endpoint publik API, interval, & jadwal CPNS
+├── cek_ringkasan.sh             # Pintasan CLI untuk cek rekap kuota lokal (offline)
+├── update_dan_export.sh         # Skrip utama: tarik data API BKN + ekspor ke Excel
+├── requirements.txt             # Daftar dependensi Python
+├── data/
+│   └── pemantau.db              # Database SQLite berisi katalog formasi, syarat, & riwayat BKN
+├── pemantau/                    # Mesin inti scraper, scheduler, & SQLite store
 ├── scripts/
-│   ├── cek_ringkasan.py    # Query ringkasan cepat dari SQLite
-│   ├── export_excel.py     # Generator laporan Excel multi-sheet & dashboard
-│   └── build_pages.py      # Pembangun aset JSON statis
-├── tests/                  # Unit test suite
-└── web/                    # Aset frontend dashboard web lokal
+│   ├── cek_ringkasan.py         # Kueri ringkasan cepat dari SQLite
+│   ├── export_excel.py          # Generator workbook Excel multi-sheet & Dashboard
+│   ├── ig_bkn_stats.py          # Modul statistik pelamar nasional resmi BKN
+│   └── advanced_analytics.py    # Mesin ROI, Applicant Velocity, Arbitrase Regional & Pasal 40
+└── tests/                       # Unit test suite
 ```
+
+---
 
 ## Instalasi & Dependencies
 
-Modul inti pemantau (`pemantau/`) berjalan menggunakan **Python 3 Standard Library** (`urllib`, `sqlite3`, `json`, `http.server`), sedangkan skrip ekspor Excel (`scripts/export_excel.py`) membutuhkan pustaka **`openpyxl`**.
+Modul inti pemantau (`pemantau/`) berjalan menggunakan **Python 3.10+ Standard Library** (`urllib`, `sqlite3`, `json`), sedangkan generator laporan Excel (`scripts/export_excel.py`) membutuhkan pustaka `openpyxl`.
 
 1. **Pastikan Python 3.10+ terpasang:**
-   ```bash
-   python3 --version
-   ```
-
+```bash
+python3 --version
+```
 2. **Install dependensi (`openpyxl`):**
    * **Ubuntu / Debian / WSL (disarankan):**
-     ```bash
-     sudo apt update && sudo apt install -y python3-openpyxl
-     ```
+```bash
+sudo apt update && sudo apt install -y python3-openpyxl
+```
    * **Alternatif via `pip` (Virtual Environment):**
-     ```bash
-     python3 -m venv .venv
-     source .venv/bin/activate
-     pip install -r requirements.txt
-     ```
-
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
 3. **Beri izin eksekusi pada skrip shell (jika baru *clone*):**
-   ```bash
-   chmod +x cek_ringkasan.sh update_dan_export.sh
-   ```
+```bash
+chmod +x cek_ringkasan.sh update_dan_export.sh
+```
+
+---
 
 ## Cara Menjalankan (Quick Start)
 
 1. **Tarik data terbaru BKN ke SQLite dan langsung ekspor ke Excel:**
-   ```bash
-   ./update_dan_export.sh
-   ```
-2. **Cek ringkasan kuota di terminal tanpa mengunduh ulang API:**
-   ```bash
-   ./cek_ringkasan.sh
-   ```
+```bash
+./update_dan_export.sh
+```
+2. **Ekspor laporan Excel langsung dari database lokal (0 request ke server BKN):**
+```bash
+python3 scripts/export_excel.py
+```
+3. **Cek ringkasan kuota di terminal tanpa mengunduh ulang API:**
+```bash
+./cek_ringkasan.sh
+```
 
 ---
 
 ## Cheat Sheet Perintah Harian
 
-### 1. Masuk ke Folder Proyek
 ```bash
-cd ~/pemantau-cpns-2026
-```
-
-### 2. Cek Ringkasan Cepat di Terminal (0,1 Detik | 0 Request API BKN)
-```bash
-# Rekap global S-1 Sistem Informasi & D-III Teknik Komputer Kontrol:
+# 1. Cek ringkasan cepat di terminal (< 0,1 detik | 0 request API BKN)
 ./cek_ringkasan.sh
-
-# Bandingkan instansi & jabatan khusus wilayah tertentu:
 ./cek_ringkasan.sh --jatim
 ./cek_ringkasan.sh --madiun
 ./cek_ringkasan.sh --jakarta
-./cek_ringkasan.sh --cekpdf
 ./cek_ringkasan.sh --wilayah "Ponorogo"
-
-# Cek jurusan lain (bisa digabung dengan filter wilayah):
-./cek_ringkasan.sh "S-1 Teknik Informatika"
 ./cek_ringkasan.sh --jatim "S-1 Teknik Informatika"
-```
 
-### 3. Perintah Utama (Update Database BKN + Ekspor ke Excel)
-```bash
-# Normal (aman: otomatis skip unduh API jika belum lewat 30 menit / sedang kena lock WAF):
-./update_dan_export.sh
+# 2. Update database BKN + ekspor ke Excel
+./update_dan_export.sh          # Menghormati cooldown 30 menit & WAF lock
+./update_dan_export.sh --force  # Lewati cooldown 30 menit
 
-# Paksa tarik data terbaru dari server BKN sekarang juga (lewati cooldown 30 menit):
-./update_dan_export.sh --force
-```
-
-### 4. Ekspor Excel Saja (Tanpa Internet / 0 Request ke API BKN)
-```bash
-python3 scripts/export_excel.py
-```
-*Catatan fitur Excel:*
-* Nama file otomatis menyertakan wilayah (tidak saling menimpa).
-* File Excel lama otomatis dirapikan ke folder `exports/archive/`.
-* Tab `Prioritas - <Wilayah>` otomatis dibuat sesuai input `3a`/`3b` & urut ketikan.
-* Kode wilayah ambigu (`Wilayah I/II/III`) dilabeli `Cek PDF` (sorotan kuning).
-* Kolom `Jumlah Pelamar` & `Rasio (1 : X)` tersedia untuk pengisian data rasio manual.
-
-### 5. Update Database BKN Saja (Tanpa Ekspor Excel)
-```bash
-# Cek sekali (menghormati cooldown 30 menit):
+# 3. Update database SQLite saja (tanpa ekspor Excel)
 python3 -m pemantau --once
 
-# Paksa cek ulang sekarang juga:
-python3 -m pemantau --once --force
-```
-
-### 6. Buka Hasil Excel & Folder di Windows Explorer (WSL)
-```bash
-# Buka folder proyek di Windows Explorer:
-explorer.exe .
-
-# Buka folder arsip file Excel lama:
-explorer.exe exports/archive
-```
-
-### 7. Dashboard Web Lokal (Opsional)
-```bash
-# Jalankan web lokal di [http://127.0.0.1:8080](http://127.0.0.1:8080) (cek otomatis tiap 30 menit):
-python3 -m pemantau
-
-# Buka web lokal hanya untuk lihat data tanpa request ke API BKN:
-python3 -m pemantau --no-monitor
-# (Tekan Ctrl + C di terminal untuk mematikan server web lokal)
-```
-
-### 8. Cek Keamanan WAF & Unit Test
-```bash
-# Cek apakah kunci pengaman WAF (3-4 jam) sedang aktif:
-cat data/.waf_lock
-
-# Hapus kunci WAF manual jika perlu (atau langsung pakai flag --force):
-rm -f data/.waf_lock
-
-# Pastikan seluruh kode proyek berjalan normal tanpa error:
+# 4. Jalankan unit test
 python3 -m unittest discover -s tests
 ```
 
-### Panduan Pengisian Filter Saat Ekspor Excel
-| No | Kolom Filter | Cara Pengisian |
-| :--- | :--- | :--- |
-| **1** | **Nama Instansi** | `[Enter]` = Semua instansi |
-| **2** | **Nama Jabatan** | `[Enter]` = Semua jabatan (atau ketik: `Pranata Komputer`) |
+### Panduan Pengisian Filter saat Ekspor Excel (`scripts/export_excel.py`)
+
+| No. | Kolom Filter | Contoh Pengisian |
+| :---: | :--- | :--- |
+| **1** | **Nama Instansi** | `[Enter]` = Semua instansi (atau ketik nama instansi tertentu) |
+| **2** | **Nama Jabatan** | `[Enter]` = Semua jabatan (contoh: `Pranata Komputer`) |
 | **3a** | **Tingkat Pemerintah** | `[Enter]` = Semua \| Pilihan: `PUSAT`, `PEMPROV`, `KAB-KOTA`, `PROVINSI`, `PULAU` |
-| **3b** | **Nama Wilayah** | `[Enter]` = Seluruh Indonesia \| Contoh: `Jawa Timur, Ponorogo, Jakarta` (urutan menentukan prioritas) |
+| **3b** | **Nama Wilayah** | `[Enter]` = Nasional \| Contoh: `Jawa Timur, Ponorogo, Jakarta` |
 | **4** | **Jenis Formasi** | `UMUM, LULUSAN TERBAIK` |
-| **5** | **Nama Pendidikan** | `S-1 Sistem Informasi` (atau `D-III Teknik Komputer Kontrol`) |
-## Fitur Analisis Excel & Simulasi Peluang
-
-- **Grafik Top 10 Gaji Tertinggi Aktual**: Mengurutkan grafik *Estimasi Gaji Tertinggi per Instansi* di sheet `Dashboard` berdasarkan nominal gaji maksimal tertinggi lintas instansi.
-- **Rekap Pelamar Nasional IG BKN (`@bkngoidofficial`)**: Membandingkan jumlah pelamar, submit berkas, kuota instansi, rasio kursi (`1 : X`), tiket SKB (`3x kuota`), dan status keketatan (`RENDAH`, `SEDANG`, `KETAT`).
-- **Analisis Tiket SKB & Irisan Prodi**: Menampilkan kuota lolos SKD (`3x`), jumlah prodi pesaing, dan rekomendasi strategi per formasi.
-- **Indeks Filter Alami (`0-5`) & Skor Peluang & Gaji (`0-100`)**: Skor hambatan syarat administrasi (TOEFL, sertifikat/STR, IPK >= 3,25, akreditasi, usia < 35) serta indeks komposit bobot gaji (40%), tiket SKB (30%), eksklusivitas prodi (20%), dan filter alami (10%).
-- **Peta Potensi Optimalisasi (Pasal 40 PermenPANRB 18/2026)**: Memetakan alokasi *Cum Laude*, *Disabilitas*, dan kebutuhan khusus lain pada unit yang sama sebagai potensi limpahan kursi.
-- **Ekstraksi Struktur SKB, Batas Usia & Ikatan Dinas**: Mendeteksi komponen tes non-CAT (Wawancara, Psikotes, Praktik Kerja), batas usia maksimal, dan durasi wajib mengabdi.
-- **Tab `Simulasi Pilihan`**: Perbandingan 5 formasi incaran dengan dropdown baris dari `Semua Formasi` serta kalkulator integrasi nilai akhir **SKD (40%) + SKB (60%)**.
-
-### Instalasi & Ekspor Default
-
-```bash
-pip install -r requirements.txt
-./update_dan_export.sh
-# atau ekspor langsung dari database lokal:
-python3 scripts/export_excel.py
-```
+| **5** | **Nama Pendidikan** | `S-1 Sistem Informasi` (atau gabung koma untuk beberapa prodi) |

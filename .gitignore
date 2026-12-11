@@ -1,37 +1,35 @@
-# Python cache & virtual environment
+# Credential, Environment & Secret Files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*secret*
+*credential*
+*cookie*
+token.json
+
+# Runtime Locks, Logs & Temporary Files
+data/.waf_lock
+data/*.db-wal
+data/*.db-shm
+*.log
+~$*.xlsx
+
+# Legacy Web UI (tidak dipublikasikan)
+web/
+
+# Python & IDE Artifacts
 __pycache__/
 *.py[cod]
 *$py.class
 .venv/
 venv/
-
-# Hasil ekspor Excel & file lock sementara Microsoft Excel
-*.xlsx
-~$*
-exports/
-
-# Database lokal SQLite, cache HTTP, circuit breaker WAF, & backup
-data/*.db
-data/*.db-shm
-data/*.db-wal
-data/*.db.gz
-data/http_cache.json
-data/.waf_lock
-data/backups/
-
-# File cadangan skrip (.bak / .bak_*)
-*.bak
-*.bak_*
-
-# Folder pembanding & file sistem OS
-sourcecodebaru/
+.pytest_cache/
 .DS_Store
 Thumbs.db
-.github/
 
-# Auto-added: local artifacts, backups, and databases
-*.bak*
-FORMASI_*.xlsx
-~$FORMASI_*.xlsx
-data/*.db-*
-*.sqlite*
+# Izinkan backup Database SQLite & Laporan Excel
+!data/pemantau.db
+!*.xlsx
+!exports/
