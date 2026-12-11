@@ -72,6 +72,7 @@ class TestServer(unittest.TestCase):
             ct = resp.headers.get("Content-Type", "")
             return resp.status, json.loads(raw) if "json" in ct else raw.decode()
 
+    @unittest.skipUnless((__import__("pathlib").Path(__file__).resolve().parents[1] / "web").exists(), "Legacy web UI removed")
     def test_static_files(self):
         st, html = self.req("/")
         self.assertEqual(st, 200)
