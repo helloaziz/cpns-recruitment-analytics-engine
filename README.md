@@ -1,6 +1,6 @@
 # CPNS 2026 Formasi Scraper & Decision Science Analytics Engine
 
-![CI](https://github.com/helloaziz/CPNS-2026-Formasi-Scrapper/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/helloaziz/cpns-recruitment-analytics-engine/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-Data%20Warehouse-003B57?logo=sqlite&logoColor=white)
 ![OpenPyXL](https://img.shields.io/badge/Excel-Decision%20Science%20Workbook-217346?logo=microsoftexcel&logoColor=white)
