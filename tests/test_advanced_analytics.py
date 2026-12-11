@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -70,6 +71,8 @@ class TestAdvancedAnalytics(unittest.TestCase):
         self.assertEqual(items[3]["_pareto_status"], "NON-IG BKN")
 
     def test_velocity_p10_p50_p90_and_sleeping_giant(self):
+        import ig_bkn_stats as ig
+
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
         conn.execute(
@@ -85,17 +88,19 @@ class TestAdvancedAnalytics(unittest.TestCase):
         )
         conn.execute(
             "INSERT INTO formasi VALUES (?, ?, ?, 1, 'CPNS')",
-            ("Mahkamah Agung RI", 500, "S-1 Sistem Informasi"),
+            ("Badan Siber dan Sandi Negara", 200, "S-1 Sistem Informasi"),
         )
-        records, _, _ = aa.build_velocity_records(conn, "CPNS")
+        mock_stats = [("Badan Siber dan Sandi Negara", 19605, 3344)]
+        with patch.object(ig, "IG_BKN_UPDATED_AT", "11 Desember 2026 Pukul 12.30 WIB"),              patch.object(ig, "IG_BKN_INSTANSI_STATS", mock_stats):
+            records, _, _ = aa.build_velocity_records(conn, "CPNS")
         conn.close()
 
         self.assertTrue(len(records) > 0)
-        ma_rec = next((r for r in records if r["instansi"] == "Mahkamah Agung RI"), None)
-        self.assertIsNotNone(ma_rec)
-        self.assertLessEqual(ma_rec["proj_p10"], ma_rec["proj_p50"])
-        self.assertLessEqual(ma_rec["proj_p50"], ma_rec["proj_p90"])
-        self.assertIn("SLEEPING GIANT", ma_rec["sg_status"])
+        bssn_rec = next((r for r in records if r["instansi"] == "Badan Siber dan Sandi Negara"), None)
+        self.assertIsNotNone(bssn_rec)
+        self.assertLessEqual(bssn_rec["proj_p10"], bssn_rec["proj_p50"])
+        self.assertLessEqual(bssn_rec["proj_p50"], bssn_rec["proj_p90"])
+        self.assertIn("SLEEPING GIANT", bssn_rec["sg_status"])
 
     def test_exact_unit_limpahan_pasal40(self):
         conn = sqlite3.connect(":memory:")

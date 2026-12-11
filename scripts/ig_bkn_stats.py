@@ -9,33 +9,33 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-IG_BKN_UPDATED_AT = "08 Desember 2026 Pukul 09.30 WIB"
+IG_BKN_UPDATED_AT = "11 Desember 2026 Pukul 12.30 WIB"
 
 # Format: (Nama Instansi sesuai IG BKN, Jumlah Pelamar, Jumlah Submit)
 IG_BKN_INSTANSI_STATS = [
-    ("Kementerian Kehutanan", 146865, 64802),
-    ("Kementerian Imigrasi dan Pemasyarakatan", 114674, 48644),
-    ("Kementerian Hukum", 92694, 45923),
-    ("Kementerian Hak Asasi Manusia", 73630, 36008),
-    ("Badan Pusat Statistik", 59562, 24457),
-    ("Kementerian Pertanian", 47054, 20119),
-    ("Mahkamah Agung RI", 41532, 7781),
-    ("Badan Pengawasan Keuangan dan Pembangunan", 41156, 18834),
-    ("Kementerian Pendidikan Dasar dan Menengah", 37433, 9649),
-    ("Kementerian Koperasi", 34138, 16193),
-    ("Badan Gizi Nasional", 33413, 11234),
-    ("Badan Pemeriksa Keuangan", 31255, 11451),
-    ("Kementerian Kelautan dan Perikanan", 25172, 11084),
-    ("Kementerian Kesehatan", 20608, 7843),
-    ("Kementerian Keuangan", 19279, 8350),
-    ("Badan Siber dan Sandi Negara", 18192, 2352),
-    ("Kementerian Agama", 15234, 6748),
-    ("Kepolisian Negara", 10646, 2760),
-    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 8549, 2745),
-    ("Kementerian Pendidikan Tinggi, Sains, dan Teknologi", 4698, 573),
-    ("Kejaksaan Republik Indonesia", 4211, 736),
-    ("Badan Intelijen Negara", 3555, 399),
-    ("Kementerian Luar Negeri", 3033, 766),
+    ("Kementerian Luar Negeri", 4167, 1238),
+    ("Kementerian Keuangan", 25610, 12391),
+    ("Kementerian Pertanian", 64088, 31117),
+    ("Kementerian Kesehatan", 27923, 12190),
+    ("Kementerian Agama", 20514, 10441),
+    ("Kementerian Kelautan dan Perikanan", 32731, 16144),
+    ("Kementerian Hak Asasi Manusia", 91746, 49375),
+    ("Kementerian Imigrasi dan Pemasyarakatan", 156041, 75737),
+    ("Kementerian Pendidikan Tinggi, Sains, dan Teknologi", 25658, 8258),
+    ("Kementerian Koperasi", 40428, 21095),
+    ("Kementerian Kehutanan", 188965, 93205),
+    ("Kementerian Pendidikan Dasar dan Menengah", 51824, 17266),
+    ("Kementerian Hukum", 114905, 62116),
+    ("Kejaksaan Republik Indonesia", 5597, 1401),
+    ("Badan Intelijen Negara", 4750, 784),
+    ("Mahkamah Agung RI", 51595, 13292),
+    ("Badan Pemeriksa Keuangan", 35980, 15032),
+    ("Badan Siber dan Sandi Negara", 19605, 3344),
+    ("Badan Pusat Statistik", 88167, 42152),
+    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 12257, 4736),
+    ("Badan Pengawasan Keuangan dan Pembangunan", 51390, 26053),
+    ("Kepolisian Negara", 12667, 4192),
+    ("Badan Gizi Nasional", 44208, 17680),
 ]
 
 IG_BKN_TOTAL_PELAMAR = sum(x[1] for x in IG_BKN_INSTANSI_STATS)
