@@ -1602,7 +1602,7 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
 
         for p_idx in range(5):
             col_let = get_column_letter(3 + p_idx)
-            formula = f'=IFERROR(INDEX('Semua Formasi'!${m_col}${DATA_START_ROW}:${m_col}${last_master_r}, {col_let}$5 - {DATA_START_ROW - 1}), "-")'
+            formula = f'=IFERROR(INDEX(\'Semua Formasi\'!${m_col}${DATA_START_ROW}:${m_col}${last_master_r}, {col_let}$5 - {DATA_START_ROW - 1}), "-")'
             c_val = sim_ws.cell(row=r, column=3 + p_idx, value=formula)
             c_val.font = Font(
                 name="Calibri",
