@@ -33,3 +33,8 @@ Thumbs.db
 !data/pemantau.db
 !*.xlsx
 !exports/
+
+# Blokir lock file sementara Excel & file .bak
+~$*.xlsx
+*.bak
+*.bak_*
