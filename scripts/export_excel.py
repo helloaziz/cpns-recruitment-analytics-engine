@@ -1855,6 +1855,16 @@ def build_dashboard(
     sim_link_cell.font = Font(name="Calibri", size=10, bold=True, underline="single", color="6D28D9")
     sim_link_cell.alignment = Alignment(horizontal="right", vertical="center")
 
+    dash_ws.merge_cells(start_row=sim_link_row, start_column=2, end_row=sim_link_row, end_column=11)
+    strat_link_cell = dash_ws.cell(
+        row=sim_link_row,
+        column=2,
+        value="BUKA ANALISIS STRATEGIS (HIDDEN GEM ROI, ARBITRASE DAERAH & VELOCITY BKN) →",
+    )
+    strat_link_cell.hyperlink = "#'Analisis Strategis'!A1"
+    strat_link_cell.font = Font(name="Calibri", size=10, bold=True, underline="single", color="1D4ED8")
+    strat_link_cell.alignment = Alignment(horizontal="left", vertical="center")
+
     dash_ws.row_dimensions[summary_header_row].height = 28
     dash_ws.merge_cells(start_row=summary_header_row, start_column=9, end_row=summary_header_row, end_column=12)
     dash_ws.merge_cells(start_row=summary_header_row, start_column=14, end_row=summary_header_row, end_column=16)
@@ -2965,194 +2975,16 @@ def build_simulasi_sheet(wb, global_ranked, scrape_display, col_map_master):
 
 
 def append_advanced_analytics(wb, conn, pengadaan, global_ranked, scrape_display):
-    if not global_ranked:
-        return
-
-    max_gaji_global = max(
-        (int(x.get("gaji_max") or x.get("gaji_min") or 0) for x in global_ranked),
-        default=1,
-    ) or 1
-
-    # Siapkan peta metadata per sheet (instansi sheets + Semua Formasi + Prioritas)
-    sheet_items_map = {"Semua Formasi": global_ranked}
-    by_sheet = defaultdict(list)
-    for it in global_ranked:
-        if it.get("_sheet_name"):
-            by_sheet[it["_sheet_name"]].append(it)
-    for sname, s_items in by_sheet.items():
-        sheet_items_map[sname] = s_items
-
-    for sname in wb.sheetnames:
-        if sname.startswith("Prioritas"):
-            prio_ws = wb[sname]
-            prio_items = []
-            for r in range(DATA_START_ROW, prio_ws.max_row + 1):
-                inst_v = prio_ws.cell(row=r, column=1).value
-                jab_v = prio_ws.cell(row=r, column=2).value
-                lok_v = prio_ws.cell(row=r, column=9).value
-                matched = next(
-                    (x for x in global_ranked if x.get("instansi") == inst_v and x.get("nama_jabatan") == jab_v and x.get("lokasi") == lok_v),
-                    global_ranked[min(r - DATA_START_ROW, len(global_ranked) - 1)],
-                )
-                prio_items.append(matched)
-            sheet_items_map[sname] = prio_items
-
-    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    header_fill = PatternFill(fill_type="solid", fgColor="1B365D")
-    header_border = Border(bottom=Side(style="medium", color="1B365D"))
-    thin_side = Side(style="thin", color="D9D9D9")
-    row_border = Border(bottom=thin_side, right=thin_side)
-
-    col_map_master = {}
-    new_cols = [
-        ("Batas Usia (Thn)", 15),
-        ("Ikatan Dinas", 26),
-        ("Struktur SKB Terdeteksi", 30),
-        ("Skor Filter Alami (0-5)", 18),
-        ("Skor Peluang & Gaji (0-100)", 21),
-    ]
-
-    for sname, s_items in sheet_items_map.items():
-        if sname not in wb.sheetnames:
-            continue
-        ws = wb[sname]
-        header_row = DATA_START_ROW - 1
-        old_max_col = ws.max_column
-
-        existing_headers = {}
-        for c_i in range(1, old_max_col + 1):
-            val = str(ws.cell(row=header_row, column=c_i).value or "").strip()
-            if val:
-                existing_headers[val] = get_column_letter(c_i)
-
-        gaji_col = existing_headers.get("Estimasi Gaji", "H")
-        tiket_col = existing_headers.get("Tiket SKB (3x)", "R")
-        prodi_col = existing_headers.get("Jml Prodi", "S")
-
-        # Unmerge row 1 nav bar agar lebar bar mengikuti kolom baru
-        for rng in list(ws.merged_cells.ranges):
-            if rng.min_row == 1 and rng.max_row == 1 and rng.min_col == 3:
-                ws.unmerge_cells(str(rng))
-
-        start_new_col = old_max_col + 1
-        for idx_nc, (h_title, col_w) in enumerate(new_cols):
-            c_idx = start_new_col + idx_nc
-            c_let = get_column_letter(c_idx)
-            ws.column_dimensions[c_let].width = col_w
-            h_cell = ws.cell(row=header_row, column=c_idx, value=h_title)
-            h_cell.font = header_font
-            h_cell.fill = header_fill
-            h_cell.border = header_border
-            h_cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            existing_headers[h_title] = c_let
-
-        new_max_col = old_max_col + len(new_cols)
-        new_last_let = get_column_letter(new_max_col)
-        ws.merge_cells(start_row=1, start_column=3, end_row=1, end_column=new_max_col)
-        ctx_fill = PatternFill(fill_type="solid", fgColor="F8FAFC")
-        ctx_border = Border(bottom=Side(style="thin", color="CBD5E1"))
-        for c_i in range(3, new_max_col + 1):
-            c1_cell = ws.cell(row=1, column=c_i)
-            c1_cell.fill = ctx_fill
-            c1_cell.border = ctx_border
-
-        last_data_r = DATA_START_ROW + len(s_items) - 1
-        usia_let = existing_headers["Batas Usia (Thn)"]
-        ikatan_let = existing_headers["Ikatan Dinas"]
-        skb_let = existing_headers["Struktur SKB Terdeteksi"]
-        filter_let = existing_headers["Skor Filter Alami (0-5)"]
-        score_let = existing_headers["Skor Peluang & Gaji (0-100)"]
-
-        max_tiket_sheet = max((int(it.get("jumlah") or 0) * 3 for it in s_items), default=1) or 1
-
-        for idx_it, item in enumerate(s_items):
-            r = DATA_START_ROW + idx_it
-            u_max = item.get("usia_max")
-            u_val = int(u_max) if u_max is not None else "-"
-            ikatan_val = extract_ikatan_dinas(item.get("syarat_json"), item.get("jobdesc") or "")
-            skb_val = extract_struktur_skb(
-                item.get("syarat_json"),
-                item.get("jobdesc") or "",
-                item.get("_tipe_penempatan") or "Pusat",
-            )
-            f_score = compute_filter_alami_score(item)
-
-            # Simpan preview score untuk default Simulasi Pilihan
-            g_num = int(item.get("gaji_max") or item.get("gaji_min") or 0)
-            t_num = int(item.get("jumlah") or 0) * 3
-            p_num = max(len([p for p in str(item.get("nama_pendidikan") or "").split("|") if p.strip()]), 1)
-            item["_preview_score"] = round(
-                100.0 * (
-                    0.40 * (g_num / max_gaji_global)
-                    + 0.30 * (t_num / max_tiket_sheet)
-                    + 0.20 * (1.0 / p_num)
-                    + 0.10 * (f_score / 5.0)
-                ),
-                1,
-            )
-
-            score_formula = (
-                f'=ROUND(100*('
-                f'0.4*IFERROR(VALUE(TRIM(SUBSTITUTE(SUBSTITUTE(RIGHT(SUBSTITUTE({gaji_col}{r},"–",REPT(" ",100)),100),"Rp",""),".","")))/{max_gaji_global},0)'
-                f'+0.3*IFERROR({tiket_col}{r}/MAX(${tiket_col}${DATA_START_ROW}:${tiket_col}${last_data_r}),0)'
-                f'+0.2*IFERROR(1/MAX({prodi_col}{r},1),0)'
-                f'+0.1*IFERROR({filter_let}{r}/5,0)),1)'
-            )
-
-            c_u = ws.cell(row=r, column=start_new_col, value=u_val)
-            c_u.font = Font(name="Calibri", size=11, bold=True, color="B91C1C" if (isinstance(u_val, int) and u_val < 35) else "0F172A")
-            if isinstance(u_val, int):
-                c_u.number_format = '#,##0" thn"'
-            c_u.alignment = Alignment(horizontal="center", vertical="center")
-            c_u.border = row_border
-
-            c_ik = ws.cell(row=r, column=start_new_col + 1, value=ikatan_val)
-            c_ik.font = Font(name="Calibri", size=10, bold=("10" in ikatan_val), color="1E293B")
-            c_ik.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            c_ik.border = row_border
-
-            c_sk = ws.cell(row=r, column=start_new_col + 2, value=skb_val)
-            c_sk.font = Font(name="Calibri", size=10, bold=("+" in skb_val), color="0F766E" if "+" in skb_val else "334155")
-            c_sk.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
-            c_sk.border = row_border
-
-            c_fa = ws.cell(row=r, column=start_new_col + 3, value=f_score)
-            c_fa.font = Font(name="Calibri", size=11, bold=True, color="15803D" if f_score >= 3 else "475569")
-            c_fa.number_format = '0" / 5"'
-            c_fa.alignment = Alignment(horizontal="center", vertical="center")
-            c_fa.border = row_border
-
-            c_sc = ws.cell(row=r, column=start_new_col + 4, value=score_formula)
-            c_sc.font = Font(name="Calibri", size=11, bold=True, color="5B21B6")
-            c_sc.number_format = "0.0"
-            c_sc.alignment = Alignment(horizontal="center", vertical="center")
-            c_sc.border = row_border
-
-        # Conditional Formatting untuk Batas Usia (<35) dan Skor Peluang & Gaji
-        ws.conditional_formatting.add(
-            f"{usia_let}{DATA_START_ROW}:{usia_let}{last_data_r}",
-            CellIsRule(operator="lessThan", formula=["35"], fill=PatternFill(fill_type="solid", fgColor="FEE2E2")),
-        )
-        ws.conditional_formatting.add(
-            f"{score_let}{DATA_START_ROW}:{score_let}{last_data_r}",
-            CellIsRule(operator="greaterThanOrEqual", formula=["65"], fill=PatternFill(fill_type="solid", fgColor="DCFCE7")),
-        )
-        ws.conditional_formatting.add(
-            f"{score_let}{DATA_START_ROW}:{score_let}{last_data_r}",
-            CellIsRule(operator="between", formula=["45", "64.9"], fill=PatternFill(fill_type="solid", fgColor="FEF9C3")),
-        )
-
-        ws.auto_filter.ref = f"A{header_row}:{new_last_let}{last_data_r}"
-
-        if sname == "Semua Formasi":
-            col_map_master = existing_headers
-
-    # Bangun Section 6 (Peta Optimalisasi Pasal 40) di Dashboard & sheet Simulasi Pilihan
-    if "Dashboard" in wb.sheetnames:
-        build_optimalisasi_section(wb["Dashboard"], conn, pengadaan, global_ranked)
-    if col_map_master:
-        build_simulasi_sheet(wb, global_ranked, scrape_display, col_map_master)
-
+    from advanced_analytics import run_advanced_pipeline
+    helpers = {
+        "classify_syarat_flags": classify_syarat_flags,
+        "extract_syarat_keywords": extract_syarat_keywords,
+        "extract_ipk_minimal": extract_ipk_minimal,
+        "extract_ikatan_dinas": extract_ikatan_dinas,
+        "extract_struktur_skb": extract_struktur_skb,
+        "add_sheet_nav_bar": add_sheet_nav_bar,
+    }
+    run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, helpers)
 
 def openpyxl_col_idx(col_letter):
     from openpyxl.utils import column_index_from_string
@@ -3747,7 +3579,7 @@ def main():
             f"({wilayah_count} wilayah, {jabatan_count} jenis jabatan) ke: {out_path}"
         )
         prio_label = f", {priority_tab_name}" if priority_tab_name else ""
-        print(f"Tab tersedia       : Dashboard, Semua Formasi, Simulasi Pilihan{prio_label}, + {instansi_count} sheet instansi")
+        print(f"Tab tersedia       : Dashboard, Semua Formasi, Simulasi Pilihan, Analisis Strategis{prio_label}, + {instansi_count} sheet instansi")
         print(f"Tanggal Scrape BKN : {scrape_display}")
         if moved_count:
             print(f"Arsip Otomatis     : {moved_count} file Excel lama dipindahkan ke exports/archive/")
