@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Mesin analitik lanjutan CPNS 2026:
+"""Mesin analitik lanjutan & Decision Science CPNS 2026:
 1. Estimasi Persaingan Riil (Submit Instansi + Bobot Keterbukaan Prodi + Pangsa Kuota)
-2. Time-Series Applicant Velocity & Proyeksi Penutupan IG BKN (SQLite ig_bkn_history)
+2. Time-Series Applicant Velocity & Confidence Band Proyeksi (P10 - P50 - P90)
 3. Text-Mining Skor Filter Alami (0-100) & Kategori Benteng Syarat
-4. Indeks ROI Formasi (0-100) & Arbitrase Regional (Pusat vs Daerah)
+4. Dynamic MCDA Weights, Pareto Frontier (Gaji vs Persaingan) & Arbitrase Regional
 5. Exact Unit Matching Pelimpahan Kuota Pasal 40 PermenPANRB 18/2026
+6. Data Quality & Coverage Audit Scorecard
 """
 
+import math
 import re
 import sqlite3
 import sys
@@ -14,6 +16,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
+from openpyxl.chart import Reference, ScatterChart, Series
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -111,7 +114,6 @@ def ensure_and_sync_ig_history(conn):
     history_by_date = defaultdict(dict)
     label_by_date = {}
 
-    # Seed Dec 1 & current stats in memory
     for inst, pel, sub in DEC_01_SNAPSHOT[2]:
         history_by_date[DEC_01_SNAPSHOT[0]][inst] = (int(pel), int(sub))
     label_by_date[DEC_01_SNAPSHOT[0]] = DEC_01_SNAPSHOT[1]
@@ -192,8 +194,8 @@ def load_db_instansi_aggregates(conn, pengadaan="CPNS"):
 
 
 def build_velocity_records(conn, pengadaan="CPNS"):
-    """Bangun analisis Applicant Velocity, Sleeping Giant, dan Proyeksi Penutupan 21 Des 2026."""
-    history_by_date, label_by_date, latest_iso = ensure_and_sync_ig_history(conn)
+    """Bangun analisis Applicant Velocity, Sleeping Giant, & Pita Proyeksi P10-P50-P90."""
+    history_by_date, label_by_date, _ = ensure_and_sync_ig_history(conn)
     sorted_dates = sorted(history_by_date.keys())
     if not sorted_dates:
         return [], "", ""
@@ -225,15 +227,27 @@ def build_velocity_records(conn, pengadaan="CPNS"):
         rasio_kursi_now = (pel_curr / kuota_db) if kuota_db > 0 else 0.0
         rasio_submit_now = (sub_curr / kuota_db) if kuota_db > 0 else 0.0
 
-        proj_pel = int(round(pel_curr + max(vel_pel, 0.0) * rem_days))
-        proj_rasio = (proj_pel / kuota_db) if kuota_db > 0 else 0.0
-
+        # Confidence Band Proyeksi (P10 Konservatif, P50 Baseline Linear, P90 Late Surge)
         if pct_sub < 0.20 and pel_curr >= 3000:
             sg_status = "SLEEPING GIANT (Draft >80%)"
+            surge_mult = 1.65
+            draft_conv = 0.35 * draft_cnt
         elif pct_sub < 0.35:
             sg_status = "WASPADA LONJAKAN"
+            surge_mult = 1.40
+            draft_conv = 0.20 * draft_cnt
         else:
             sg_status = "STABIL / MATANG"
+            surge_mult = 1.20
+            draft_conv = 0.10 * draft_cnt
+
+        proj_p10 = int(round(pel_curr + max(vel_pel, 0.0) * 0.70 * rem_days))
+        proj_p50 = int(round(pel_curr + max(vel_pel, 0.0) * 1.00 * rem_days))
+        proj_p90 = int(round(pel_curr + max(vel_pel, 0.0) * surge_mult * rem_days + draft_conv))
+
+        rasio_p10 = (proj_p10 / kuota_db) if kuota_db > 0 else 0.0
+        rasio_p50 = (proj_p50 / kuota_db) if kuota_db > 0 else 0.0
+        rasio_p90 = (proj_p90 / kuota_db) if kuota_db > 0 else 0.0
 
         records.append({
             "instansi": inst_name,
@@ -249,8 +263,12 @@ def build_velocity_records(conn, pengadaan="CPNS"):
             "kuota_db": kuota_db,
             "rasio_kursi_now": rasio_kursi_now,
             "rasio_submit_now": rasio_submit_now,
-            "proj_pel": proj_pel,
-            "proj_rasio": proj_rasio,
+            "proj_p10": proj_p10,
+            "proj_p50": proj_p50,
+            "proj_p90": proj_p90,
+            "rasio_p10": rasio_p10,
+            "rasio_p50": rasio_p50,
+            "rasio_p90": rasio_p90,
             "sg_status": sg_status,
             "elapsed_days": elapsed_days,
             "rem_days": rem_days,
@@ -306,6 +324,109 @@ def compute_filter_alami_100(item, helpers):
     else:
         cat = "TERBUKA UMUM"
     return score, cat
+
+
+def compute_pareto_frontier(global_ranked):
+    """Identifikasi formasi Pareto Optimal (Gaji Tengah tinggi & Est. Rasio SKB Riil rendah)."""
+    valid = [
+        it for it in global_ranked
+        if int(it.get("_gaji_tengah") or 0) > 0 and it.get("_est_rasio_skb_riil") is not None
+    ]
+    for it in global_ranked:
+        gt = int(it.get("_gaji_tengah") or 0)
+        er = it.get("_est_rasio_skb_riil")
+        if er is None or gt <= 0:
+            it["_pareto_status"] = "NON-IG BKN"
+            it["_is_pareto"] = False
+            continue
+
+        dominated = False
+        for other in valid:
+            if other is it:
+                continue
+            o_gt = int(other.get("_gaji_tengah") or 0)
+            o_er = float(other.get("_est_rasio_skb_riil"))
+            if o_gt >= gt and o_er <= float(er) and (o_gt > gt or o_er < float(er)):
+                dominated = True
+                break
+        it["_is_pareto"] = not dominated
+        it["_pareto_status"] = "PARETO OPTIMAL" if not dominated else "TERDOMINASI"
+
+
+def compute_data_quality_audit(global_ranked, conn, pengadaan="CPNS"):
+    """Hitung Kartu Skor Kualitas Data & Cakupan (Data Quality & Coverage Audit)."""
+    total_rows = max(len(global_ranked), 1)
+    total_kuota = sum(int(x.get("jumlah") or 0) for x in global_ranked)
+
+    gaji_ok = sum(1 for x in global_ranked if int(x.get("_gaji_tengah") or 0) > 0)
+    geo_ok = sum(1 for x in global_ranked if x.get("_tipe_penempatan") != "Cek PDF")
+    cek_pdf_cnt = len(global_ranked) - geo_ok
+
+    ig_rows_ok = sum(1 for x in global_ranked if x.get("_est_rasio_skb_riil") is not None)
+    ig_kuota_ok = sum(int(x.get("jumlah") or 0) for x in global_ranked if x.get("_est_rasio_skb_riil") is not None)
+
+    meta_ok = sum(
+        1 for x in global_ranked
+        if (x.get("syarat_json") and str(x.get("syarat_json")).strip() not in ("", "[]", "null"))
+        and (x.get("jobdesc") and str(x.get("jobdesc")).strip() not in ("", "-"))
+    )
+
+    pct_gaji = gaji_ok / total_rows
+    pct_geo = geo_ok / total_rows
+    pct_ig_rows = ig_rows_ok / total_rows
+    pct_ig_kuota = (ig_kuota_ok / total_kuota) if total_kuota > 0 else 0.0
+    pct_meta = meta_ok / total_rows
+
+    overall_dq = 0.30 * pct_gaji + 0.25 * pct_geo + 0.25 * pct_ig_kuota + 0.20 * pct_meta
+
+    total_db_active = 0
+    if conn is not None:
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM formasi WHERE active = 1 AND UPPER(COALESCE(jenis_pengadaan, 'CPNS')) = UPPER(?)",
+                (pengadaan or "CPNS",),
+            ).fetchone()
+            total_db_active = int(row["cnt"] or 0) if row else 0
+        except sqlite3.OperationalError:
+            pass
+
+    return [
+        {
+            "dimensi": "Kelengkapan Nominal Gaji (Salary Completeness)",
+            "terpenuhi": f"{gaji_ok:,} / {len(global_ranked):,} formasi".replace(",", "."),
+            "skor": pct_gaji,
+            "status": "SANGAT BAIK" if pct_gaji >= 0.90 else ("CUKUP" if pct_gaji >= 0.70 else "PARSIAL"),
+            "catatan": "Formasi tanpa nominal gaji diberi skor komponen gaji 0 agar tidak bias ke atas",
+        },
+        {
+            "dimensi": "Presisi Geokoding Wilayah (Location Precision)",
+            "terpenuhi": f"{geo_ok:,} / {len(global_ranked):,} formasi ({cek_pdf_cnt} Cek PDF)".replace(",", "."),
+            "skor": pct_geo,
+            "status": "SANGAT BAIK" if pct_geo >= 0.85 else "PERLU CEK PDF",
+            "catatan": "Unit kerja multi-wilayah/regional ditandai Cek PDF agar tidak salah provinsi",
+        },
+        {
+            "dimensi": "Cakupan Statistik Pelamar BKN (IG BKN Coverage)",
+            "terpenuhi": f"{ig_rows_ok:,} formasi ({ig_kuota_ok:,} / {total_kuota:,} kursi)".replace(",", "."),
+            "skor": pct_ig_kuota,
+            "status": "TINGGI" if pct_ig_kuota >= 0.75 else "MODERAT",
+            "catatan": "Instansi di luar 23 rilis resmi BKN memakai netral prior (0,50) pada bobot kepadatan",
+        },
+        {
+            "dimensi": "Kelengkapan Syarat JSON & Jobdesc",
+            "terpenuhi": f"{meta_ok:,} / {len(global_ranked):,} formasi".replace(",", "."),
+            "skor": pct_meta,
+            "status": "SANGAT BAIK" if pct_meta >= 0.90 else "CUKUP",
+            "catatan": "Menjamin ekstraksi TOEFL, IPK minimal, akreditasi, dan struktur SKB akurat",
+        },
+        {
+            "dimensi": "SKOR INTEGRITAS & KUALITAS DATASET KESELURUHAN",
+            "terpenuhi": f"Sampel: {len(global_ranked):,} dari {total_db_active:,} paket aktif DB".replace(",", "."),
+            "skor": overall_dq,
+            "status": "AUDIT LULUS" if overall_dq >= 0.75 else "PERLU REVIEW",
+            "catatan": "Model alokasi makro instansi -> unit kerja (bukan data per-formasi internal BKN)",
+        },
+    ]
 
 
 def compute_exact_unit_limpahan_map(conn, pengadaan, global_ranked):
@@ -492,8 +613,17 @@ def build_optimalisasi_section_exact(dash_ws, opt_rows):
                 cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
 
-def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl, curr_lbl, scrape_display, add_nav_fn):
-    """Bangun sheet khusus 'Analisis Strategis': Top 20 ROI, Arbitrase Pusat vs Daerah, dan Applicant Velocity."""
+def build_analisis_strategis_sheet(
+    wb,
+    global_ranked,
+    velocity_records,
+    dq_rows,
+    prev_lbl,
+    curr_lbl,
+    scrape_display,
+    add_nav_fn,
+):
+    """Bangun sheet 'Analisis Strategis': Dynamic MCDA Weights, Pareto Frontier, Arbitrase, Velocity P10-P90, & Data Quality Audit."""
     if "Analisis Strategis" in wb.sheetnames:
         del wb["Analisis Strategis"]
     insert_idx = 3 if "Simulasi Pilihan" in wb.sheetnames else 2
@@ -502,8 +632,8 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
 
     add_nav_fn(
         ws,
-        13,
-        f"ANALISIS STRATEGIS: HIDDEN GEM (ROI), ARBITRASE PUSAT VS DAERAH & VELOCITY PELAMAR BKN  |  Scrape: {scrape_display}",
+        14,
+        f"ANALISIS STRATEGIS & DECISION SCIENCE: DYNAMIC MCDA, PARETO FRONTIER, ARBITRASE, VELOCITY P10-P90 & DATA QUALITY  |  Scrape: {scrape_display}",
     )
 
     col_widths = {
@@ -512,20 +642,22 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         "C": 28,
         "D": 26,
         "E": 14,
-        "F": 15,
+        "F": 14,
         "G": 14,
         "H": 14,
-        "I": 16,
-        "J": 16,
-        "K": 16,
+        "I": 17,
+        "J": 17,
+        "K": 17,
         "L": 18,
-        "M": 32,
+        "M": 18,
+        "N": 34,
     }
     for col_l, w in col_widths.items():
         ws.column_dimensions[col_l].width = w
 
     sec_font = Font(name="Calibri", size=11, bold=True, color="1B365D")
     hdr_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    input_fill = PatternFill(fill_type="solid", fgColor="FEF9C3")
     zebra_fill = PatternFill(fill_type="solid", fgColor="F8FAFC")
     white_fill = PatternFill(fill_type="solid", fgColor="FFFFFF")
     thin_border = Border(
@@ -535,13 +667,98 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         right=Side(style="thin", color="CBD5E1"),
     )
 
-    # --- TABEL 1: TOP 20 HIDDEN GEM (INDEKS ROI FORMASI TERTINGGI) ---
+    # --- SECTION 0: PANEL SENSITIVITAS BOBOT DINAMIS MCDA (BARIS 3-5) ---
     ws.row_dimensions[2].height = 8
     ws.row_dimensions[3].height = 24
-    t1 = ws.cell(row=3, column=2, value="1. TOP 20 FORMASI 'HIDDEN GEM' BERDASARKAN INDEKS ROI (GAJI × PELUANG SKD × FILTER ALAMI)")
+    t0 = ws.cell(
+        row=3,
+        column=2,
+        value="0. PARAMETER BOBOT DINAMIS MCDA (UBAH SEL KUNING UNTUK REKALKULASI INDEKS ROI DI SELURUH SHEET SECARA OTOMATIS)",
+    )
+    t0.font = sec_font
+
+    ws.row_dimensions[4].height = 26
+    ws.merge_cells("B4:C4")
+    ws.merge_cells("B5:C5")
+    ws.merge_cells("J4:N4")
+    ws.merge_cells("J5:N5")
+
+    mcda_headers = [
+        (2, "Komponen Kriteria MCDA"),
+        (4, "Gaji Tengah"),
+        (5, "Tiket SKB (3x)"),
+        (6, "Eksklusivitas Prodi"),
+        (7, "Filter Alami"),
+        (8, "Kelonggaran Instansi"),
+        (9, "Total Bobot"),
+        (10, "Panduan Skenario Sensitivitas"),
+    ]
+    for col_i, h_txt in mcda_headers:
+        c = ws.cell(row=4, column=col_i, value=h_txt)
+        c.font = hdr_font
+        c.fill = PatternFill(fill_type="solid", fgColor="5B21B6")
+        c.border = thin_border
+        c.alignment = Alignment(horizontal="center" if col_i not in (2, 10) else "left", vertical="center", indent=1 if col_i in (2, 10) else 0)
+    for col_i in (3, 11, 12, 13, 14):
+        ws.cell(row=4, column=col_i).fill = PatternFill(fill_type="solid", fgColor="5B21B6")
+        ws.cell(row=4, column=col_i).border = thin_border
+
+    ws.row_dimensions[5].height = 26
+    lbl_w = ws.cell(row=5, column=2, value="Bobot Prioritas Anda (%)")
+    lbl_w.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    lbl_w.fill = white_fill
+    lbl_w.border = thin_border
+    lbl_w.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.cell(row=5, column=3).fill = white_fill
+    ws.cell(row=5, column=3).border = thin_border
+
+    default_weights = [(4, 0.35), (5, 0.25), (6, 0.20), (7, 0.10), (8, 0.10)]
+    for col_i, w_val in default_weights:
+        cw = ws.cell(row=5, column=col_i, value=w_val)
+        cw.font = Font(name="Calibri", size=11, bold=True, color="1D4ED8")
+        cw.fill = input_fill
+        cw.border = thin_border
+        cw.number_format = "0%"
+        cw.alignment = Alignment(horizontal="center", vertical="center")
+
+    c_tot_w = ws.cell(row=5, column=9, value="=SUM(D5:H5)")
+    c_tot_w.font = Font(name="Calibri", size=11, bold=True, color="15803D")
+    c_tot_w.fill = PatternFill(fill_type="solid", fgColor="DCFCE7")
+    c_tot_w.border = thin_border
+    c_tot_w.number_format = "0%"
+    c_tot_w.alignment = Alignment(horizontal="center", vertical="center")
+
+    ws.conditional_formatting.add(
+        "I5:I5",
+        CellIsRule(operator="notEqual", formula=["1"], fill=PatternFill(fill_type="solid", fgColor="FEE2E2")),
+    )
+
+    c_guide = ws.cell(
+        row=5,
+        column=10,
+        value="Default Seimbang: 35% | 25% | 20% | 10% | 10%   •   Fokus Peluang Lolos: 15% | 30% | 25% | 15% | 15%",
+    )
+    c_guide.font = Font(name="Calibri", size=9, italic=True, color="334155")
+    c_guide.fill = white_fill
+    c_guide.border = thin_border
+    c_guide.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    for col_i in range(11, 15):
+        ws.cell(row=5, column=col_i).fill = white_fill
+        ws.cell(row=5, column=col_i).border = thin_border
+
+    # --- TABEL 1: TOP 20 HIDDEN GEM & PARETO FRONTIER (BARIS 7+) ---
+    t1_title_r = 7
+    t1_hdr_r = 8
+    ws.row_dimensions[6].height = 10
+    ws.row_dimensions[t1_title_r].height = 24
+    t1 = ws.cell(
+        row=t1_title_r,
+        column=2,
+        value="1. TOP 20 FORMASI 'HIDDEN GEM' & STATUS PARETO FRONTIER (TRADE-OFF GAJI VS PERSAINGAN RIIL)",
+    )
     t1.font = sec_font
 
-    ws.row_dimensions[4].height = 28
+    ws.row_dimensions[t1_hdr_r].height = 28
     roi_headers = [
         (2, "Rank"),
         (3, "Instansi"),
@@ -553,23 +770,29 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         (9, "Est. Rasio SKB Riil"),
         (10, "Gaji Tengah"),
         (11, "Skor Filter Alami"),
-        (12, "Indeks ROI (0-100)"),
-        (13, "Lokasi Penempatan"),
+        (12, "Status Pareto"),
+        (13, "Indeks ROI (0-100)"),
+        (14, "Lokasi Penempatan"),
     ]
     for col_i, h_txt in roi_headers:
-        c = ws.cell(row=4, column=col_i, value=h_txt)
+        c = ws.cell(row=t1_hdr_r, column=col_i, value=h_txt)
         c.font = hdr_font
         c.fill = PatternFill(fill_type="solid", fgColor="1B365D")
         c.border = thin_border
-        c.alignment = Alignment(horizontal="center" if col_i in (2, 5, 6, 7, 8, 9, 10, 11, 12) else "left", vertical="center", wrap_text=True)
+        c.alignment = Alignment(horizontal="center" if col_i not in (3, 4, 14) else "left", vertical="center", wrap_text=True)
 
     top_roi_items = sorted(
         global_ranked,
-        key=lambda x: (-float(x.get("_roi_score", 0.0)), -int(x.get("gaji_max") or 0), x.get("instansi") or ""),
+        key=lambda x: (
+            0 if x.get("_is_pareto") else 1,
+            -float(x.get("_roi_score", 0.0)),
+            -int(x.get("gaji_max") or 0),
+            x.get("instansi") or "",
+        ),
     )[:20]
 
     for idx, it in enumerate(top_roi_items, start=1):
-        r = 4 + idx
+        r = t1_hdr_r + idx
         r_fill = zebra_fill if idx % 2 == 0 else white_fill
         ws.row_dimensions[r].height = 26
 
@@ -583,27 +806,36 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         c_tiket = ws.cell(row=r, column=7, value=int(it.get("jumlah") or 0) * 3)
         c_prodi = ws.cell(row=r, column=8, value=int(it.get("_jml_prodi") or 1))
         est_rasio = it.get("_est_rasio_skb_riil")
-        c_rasio = ws.cell(row=r, column=9, value=f"1 : {est_rasio:,.2f}".replace(".", ",") if est_rasio is not None else "-")
+        c_rasio = ws.cell(row=r, column=9, value=round(float(est_rasio), 2) if est_rasio is not None else "-")
         c_gaji = ws.cell(row=r, column=10, value=int(it.get("_gaji_tengah") or 0))
         c_flt = ws.cell(row=r, column=11, value=int(it.get("_filter_score_100") or 0))
-        c_roi = ws.cell(row=r, column=12, value=round(float(it.get("_roi_score") or 0.0), 1))
-        c_lok = ws.cell(row=r, column=13, value=it.get("lokasi") or "-")
+        p_stat = it.get("_pareto_status") or "-"
+        c_par = ws.cell(row=r, column=12, value=p_stat)
+        c_roi = ws.cell(row=r, column=13, value=round(float(it.get("_roi_score") or 0.0), 1))
+        c_lok = ws.cell(row=r, column=14, value=it.get("lokasi") or "-")
 
         c_rank.number_format = "#,##0"
         c_kuota.number_format = '#,##0" org"'
         c_tiket.number_format = "#,##0"
         c_prodi.number_format = '#,##0" prodi"'
+        if est_rasio is not None:
+            c_rasio.number_format = '"1 : "#,##0.00'
         c_gaji.number_format = '"Rp "#,##0'
         c_flt.number_format = '0" / 100"'
         c_roi.number_format = "0.0"
 
-        for col_i in range(2, 14):
+        for col_i in range(2, 15):
             cell = ws.cell(row=r, column=col_i)
             cell.fill = r_fill
             cell.border = thin_border
             if col_i == 3:
                 cell.font = Font(name="Calibri", size=10, bold=True, underline="single", color="1D4ED8")
             elif col_i == 12:
+                is_par = p_stat == "PARETO OPTIMAL"
+                cell.font = Font(name="Calibri", size=10, bold=True, color="15803D" if is_par else "64748B")
+                if is_par:
+                    cell.fill = PatternFill(fill_type="solid", fgColor="DCFCE7")
+            elif col_i == 13:
                 cell.font = Font(name="Calibri", size=11, bold=True, color="5B21B6")
                 cell.fill = PatternFill(fill_type="solid", fgColor="EDE9FE")
             elif col_i in (6, 7, 10):
@@ -611,13 +843,50 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
             else:
                 cell.font = Font(name="Calibri", size=10, color="1E293B")
             cell.alignment = Alignment(
-                horizontal="center" if col_i in (2, 5, 6, 7, 8, 9, 10, 11, 12) else "left",
+                horizontal="center" if col_i not in (3, 4, 14) else "left",
                 vertical="center",
                 wrap_text=True,
             )
 
+    t1_end_r = t1_hdr_r + len(top_roi_items)
+
+    # --- GRAFIK SCATTER PARETO FRONTIER (EST. RASIO SKB RIIL VS GAJI TENGAH) ---
+    chart_title_r = t1_end_r + 2
+    ws.row_dimensions[chart_title_r].height = 24
+    tc = ws.cell(
+        row=chart_title_r,
+        column=2,
+        value="PETA VISUAL PARETO FRONTIER: KIRI-ATAS = GAJI TINGGI & PERSAINGAN RENDAH (SWEET SPOT)",
+    )
+    tc.font = sec_font
+
+    for r_pad in range(chart_title_r + 1, chart_title_r + 18):
+        ws.row_dimensions[r_pad].height = 18
+
+    scatter = ScatterChart()
+    scatter.title = "Pareto Frontier: Est. Rasio SKB Riil (X) vs Gaji Tengah Rp (Y)"
+    scatter.style = 10
+    scatter.x_axis.title = "Est. Rasio SKB Riil (Makin ke Kiri = Pesaing Lebih Sedikit)"
+    scatter.y_axis.title = "Gaji Tengah (Rp)"
+    scatter.y_axis.number_format = "#,##0"
+    scatter.x_axis.number_format = "0.00"
+    scatter.legend = None
+    scatter.width = 26.0
+    scatter.height = 9.8
+
+    xvalues = Reference(ws, min_col=9, min_row=t1_hdr_r + 1, max_row=t1_end_r)
+    yvalues = Reference(ws, min_col=10, min_row=t1_hdr_r + 1, max_row=t1_end_r)
+    series = Series(yvalues, xvalues, title="Top 20 Kandidat")
+    series.marker.symbol = "circle"
+    series.marker.size = 8
+    series.marker.graphicalProperties.solidFill = "5B21B6"
+    series.marker.graphicalProperties.line.solidFill = "1B365D"
+    series.graphicalProperties.line.noFill = True
+    scatter.series.append(series)
+    ws.add_chart(scatter, f"B{chart_title_r + 1}")
+
     # --- TABEL 2: ARBITRASE REGIONAL (PUSAT VS DAERAH PER NAMA JABATAN) ---
-    arb_title_r = 4 + len(top_roi_items) + 2
+    arb_title_r = chart_title_r + 19
     arb_hdr_r = arb_title_r + 1
     ws.row_dimensions[arb_title_r].height = 24
     t2 = ws.cell(row=arb_title_r, column=2, value="2. ARBITRASE REGIONAL: PERBANDINGAN PENEMPATAN PUSAT (JAKARTA) VS DAERAH PER JABATAN")
@@ -635,15 +904,16 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         (9, "Selisih Gaji"),
         (10, "Avg Prodi Pusat"),
         (11, "Avg Prodi Daerah"),
-        (12, "Avg ROI Daerah"),
-        (13, "Rekomendasi Strategi"),
+        (12, "Avg ROI Pusat"),
+        (13, "Avg ROI Daerah"),
+        (14, "Rekomendasi Strategi"),
     ]
     for col_i, h_txt in arb_headers:
         c = ws.cell(row=arb_hdr_r, column=col_i, value=h_txt)
         c.font = hdr_font
         c.fill = PatternFill(fill_type="solid", fgColor="0F766E")
         c.border = thin_border
-        c.alignment = Alignment(horizontal="center" if col_i not in (3, 13) else "left", vertical="center", wrap_text=True)
+        c.alignment = Alignment(horizontal="center" if col_i not in (3, 14) else "left", vertical="center", wrap_text=True)
 
     jab_arb = defaultdict(lambda: {
         "k_pusat": 0, "k_daerah": 0, "k_jatim": 0,
@@ -686,8 +956,8 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         diff_g = (avg_gd - avg_gp) if (avg_gp > 0 and avg_gd > 0) else 0
         avg_pp = round(sum(st["p_pusat"]) / len(st["p_pusat"]), 1) if st["p_pusat"] else 0.0
         avg_pd = round(sum(st["p_daerah"]) / len(st["p_daerah"]), 1) if st["p_daerah"] else 0.0
-        avg_roid = round(sum(st["roi_daerah"]) / len(st["roi_daerah"]), 1) if st["roi_daerah"] else 0.0
         avg_roip = round(sum(st["roi_pusat"]) / len(st["roi_pusat"]), 1) if st["roi_pusat"] else 0.0
+        avg_roid = round(sum(st["roi_daerah"]) / len(st["roi_daerah"]), 1) if st["roi_daerah"] else 0.0
 
         if st["k_daerah"] == 0:
             rekom = "HANYA TERSEDIA DI PUSAT"
@@ -710,16 +980,17 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         ws.cell(row=r, column=9, value=diff_g if (avg_gp > 0 and avg_gd > 0) else "-").number_format = '+"Rp "#,##0;-"Rp "#,##0;"Rp 0"'
         ws.cell(row=r, column=10, value=avg_pp if avg_pp > 0 else "-").number_format = "0.0"
         ws.cell(row=r, column=11, value=avg_pd if avg_pd > 0 else "-").number_format = "0.0"
-        ws.cell(row=r, column=12, value=avg_roid if avg_roid > 0 else "-").number_format = "0.0"
-        ws.cell(row=r, column=13, value=rekom)
+        ws.cell(row=r, column=12, value=avg_roip if avg_roip > 0 else "-").number_format = "0.0"
+        ws.cell(row=r, column=13, value=avg_roid if avg_roid > 0 else "-").number_format = "0.0"
+        ws.cell(row=r, column=14, value=rekom)
 
-        for col_i in range(2, 14):
+        for col_i in range(2, 15):
             cell = ws.cell(row=r, column=col_i)
             cell.fill = r_fill
             cell.border = thin_border
             if col_i == 3:
                 cell.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
-            elif col_i == 13:
+            elif col_i == 14:
                 cell.font = Font(
                     name="Calibri",
                     size=10,
@@ -728,16 +999,16 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
                 )
             else:
                 cell.font = Font(name="Calibri", size=10, color="1E293B")
-            cell.alignment = Alignment(horizontal="center" if col_i not in (3, 13) else "left", vertical="center", wrap_text=True)
+            cell.alignment = Alignment(horizontal="center" if col_i not in (3, 14) else "left", vertical="center", wrap_text=True)
 
-    # --- TABEL 3: APPLICANT VELOCITY & PROYEKSI PENUTUPAN IG BKN ---
+    # --- TABEL 3: APPLICANT VELOCITY & PITA PROYEKSI (P10 - P50 - P90) ---
     vel_title_r = arb_hdr_r + len(sorted_arb) + 2
     vel_hdr_r = vel_title_r + 1
     ws.row_dimensions[vel_title_r].height = 24
     t3 = ws.cell(
         row=vel_title_r,
         column=2,
-        value=f"3. TIME-SERIES APPLICANT VELOCITY & PROYEKSI PENUTUPAN ({prev_lbl} → {curr_lbl} | Target Tutup: 21 Des 2026)",
+        value=f"3. TIME-SERIES APPLICANT VELOCITY & PITA PROYEKSI PENUTUPAN P10-P50-P90 ({prev_lbl} -> {curr_lbl} | Tutup: 21 Des 2026)",
     )
     t3.font = sec_font
 
@@ -749,30 +1020,32 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         (5, "Pelamar Kini"),
         (6, "Sudah Submit"),
         (7, "% Submit"),
-        (8, "Laju +Pelamar/Hari"),
-        (9, "Laju +Submit/Hari"),
-        (10, "Rasio Kursi Kini"),
-        (11, "Rasio Submit Kini"),
-        (12, "Proyeksi Pelamar (21 Des)"),
-        (13, "Deteksi Sleeping Giant & Proyeksi Akhir"),
+        (8, "Laju +Pelamar/Hr"),
+        (9, "Rasio Kursi Kini"),
+        (10, "Rasio Submit Kini"),
+        (11, "Proyeksi P10 (Konservatif)"),
+        (12, "Proyeksi P50 (Baseline)"),
+        (13, "Proyeksi P90 (Late Surge)"),
+        (14, "Deteksi Sleeping Giant & Pita Rasio Akhir"),
     ]
     for col_i, h_txt in vel_headers:
         c = ws.cell(row=vel_hdr_r, column=col_i, value=h_txt)
         c.font = hdr_font
         c.fill = PatternFill(fill_type="solid", fgColor="1E3A8A")
         c.border = thin_border
-        c.alignment = Alignment(horizontal="center" if col_i not in (3, 13) else "left", vertical="center", wrap_text=True)
+        c.alignment = Alignment(horizontal="center" if col_i not in (3, 14) else "left", vertical="center", wrap_text=True)
 
     for idx, vrec in enumerate(velocity_records, start=1):
         r = vel_hdr_r + idx
         r_fill = zebra_fill if idx % 2 == 0 else white_fill
-        ws.row_dimensions[r].height = 25
+        ws.row_dimensions[r].height = 26
 
-        proj_txt = (
-            f"{vrec['sg_status']}  |  Est. Akhir: 1 : {vrec['proj_rasio']:,.1f}".replace(".", ",")
-            if vrec["kuota_db"] > 0
-            else vrec["sg_status"]
-        )
+        if vrec["kuota_db"] > 0:
+            p10_s = f"1:{vrec['rasio_p10']:,.1f}".replace(".", ",")
+            p90_s = f"1:{vrec['rasio_p90']:,.1f}".replace(".", ",")
+            proj_txt = f"{vrec['sg_status']}  |  Rasio Akhir: {p10_s} s.d. {p90_s}"
+        else:
+            proj_txt = vrec["sg_status"]
 
         ws.cell(row=r, column=2, value=idx).number_format = "#,##0"
         ws.cell(row=r, column=3, value=vrec["instansi"])
@@ -781,32 +1054,95 @@ def build_analisis_strategis_sheet(wb, global_ranked, velocity_records, prev_lbl
         ws.cell(row=r, column=6, value=vrec["sub_curr"]).number_format = "#,##0"
         ws.cell(row=r, column=7, value=vrec["pct_sub"]).number_format = "0.0%"
         ws.cell(row=r, column=8, value=int(round(vrec["vel_pel"]))).number_format = '+#,##0"/hr"'
-        ws.cell(row=r, column=9, value=int(round(vrec["vel_sub"]))).number_format = '+#,##0"/hr"'
-        ws.cell(row=r, column=10, value=f"1 : {vrec['rasio_kursi_now']:,.2f}".replace(".", ",") if vrec["kuota_db"] > 0 else "-")
-        ws.cell(row=r, column=11, value=f"1 : {vrec['rasio_submit_now']:,.2f}".replace(".", ",") if vrec["kuota_db"] > 0 else "-")
-        ws.cell(row=r, column=12, value=vrec["proj_pel"]).number_format = "#,##0"
-        ws.cell(row=r, column=13, value=proj_txt)
+        ws.cell(row=r, column=9, value=f"1 : {vrec['rasio_kursi_now']:,.2f}".replace(".", ",") if vrec["kuota_db"] > 0 else "-")
+        ws.cell(row=r, column=10, value=f"1 : {vrec['rasio_submit_now']:,.2f}".replace(".", ",") if vrec["kuota_db"] > 0 else "-")
+        ws.cell(row=r, column=11, value=vrec["proj_p10"]).number_format = "#,##0"
+        ws.cell(row=r, column=12, value=vrec["proj_p50"]).number_format = "#,##0"
+        ws.cell(row=r, column=13, value=vrec["proj_p90"]).number_format = "#,##0"
+        ws.cell(row=r, column=14, value=proj_txt)
 
-        for col_i in range(2, 14):
+        for col_i in range(2, 15):
             cell = ws.cell(row=r, column=col_i)
             cell.fill = r_fill
             cell.border = thin_border
             if col_i == 3:
                 cell.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
-            elif col_i == 13:
+            elif col_i == 14:
                 is_sg = "SLEEPING GIANT" in vrec["sg_status"]
                 cell.font = Font(name="Calibri", size=10, bold=True, color="B91C1C" if is_sg else "0F766E")
                 if is_sg:
                     cell.fill = PatternFill(fill_type="solid", fgColor="FEE2E2")
-            elif col_i in (5, 12):
+            elif col_i in (5, 12, 13):
                 cell.font = Font(name="Calibri", size=10, bold=True, color="1E3A8A")
             else:
                 cell.font = Font(name="Calibri", size=10, color="1E293B")
-            cell.alignment = Alignment(horizontal="center" if col_i not in (3, 13) else "left", vertical="center", wrap_text=True)
+            cell.alignment = Alignment(horizontal="center" if col_i not in (3, 14) else "left", vertical="center", wrap_text=True)
+
+    # --- TABEL 4: DATA QUALITY & COVERAGE AUDIT SCORECARD ---
+    dq_title_r = vel_hdr_r + len(velocity_records) + 2
+    dq_hdr_r = dq_title_r + 1
+    ws.row_dimensions[dq_title_r].height = 24
+    t4 = ws.cell(
+        row=dq_title_r,
+        column=2,
+        value="4. KARTU SKOR KUALITAS DATA & CAKUPAN MODEL (DATA QUALITY & COVERAGE AUDIT SCORECARD)",
+    )
+    t4.font = sec_font
+
+    ws.row_dimensions[dq_hdr_r].height = 26
+    for c1_m, c2_m in ((3, 5), (6, 8), (11, 14)):
+        ws.merge_cells(start_row=dq_hdr_r, start_column=c1_m, end_row=dq_hdr_r, end_column=c2_m)
+
+    dq_headers = [
+        (2, "No."),
+        (3, "Dimensi Kualitas & Cakupan Data"),
+        (6, "Cakupan Terukur"),
+        (9, "Skor (%)"),
+        (10, "Status Audit"),
+        (11, "Catatan Metodologi & Mitigasi Bias"),
+    ]
+    for col_i, h_txt in dq_headers:
+        c = ws.cell(row=dq_hdr_r, column=col_i, value=h_txt)
+        c.font = hdr_font
+        c.alignment = Alignment(horizontal="center" if col_i in (2, 6, 9, 10) else "left", vertical="center", wrap_text=True)
+    for col_i in range(2, 15):
+        c = ws.cell(row=dq_hdr_r, column=col_i)
+        c.fill = PatternFill(fill_type="solid", fgColor="334155")
+        c.border = thin_border
+
+    for idx, drow in enumerate(dq_rows, start=1):
+        r = dq_hdr_r + idx
+        is_summary = idx == len(dq_rows)
+        r_fill = PatternFill(fill_type="solid", fgColor="E2E8F0") if is_summary else (zebra_fill if idx % 2 == 0 else white_fill)
+        ws.row_dimensions[r].height = 26
+        for c1_m, c2_m in ((3, 5), (6, 8), (11, 14)):
+            ws.merge_cells(start_row=r, start_column=c1_m, end_row=r, end_column=c2_m)
+
+        ws.cell(row=r, column=2, value="-" if is_summary else idx).number_format = "#,##0"
+        ws.cell(row=r, column=3, value=drow["dimensi"])
+        ws.cell(row=r, column=6, value=drow["terpenuhi"])
+        ws.cell(row=r, column=9, value=drow["skor"]).number_format = "0.0%"
+        ws.cell(row=r, column=10, value=drow["status"])
+        ws.cell(row=r, column=11, value=drow["catatan"])
+
+        for col_i in range(2, 15):
+            cell = ws.cell(row=r, column=col_i)
+            cell.fill = r_fill
+            cell.border = thin_border
+            if col_i == 10:
+                ok_stat = drow["status"] in ("SANGAT BAIK", "TINGGI", "AUDIT LULUS")
+                cell.font = Font(name="Calibri", size=10, bold=True, color="15803D" if ok_stat else "B45309")
+                if ok_stat:
+                    cell.fill = PatternFill(fill_type="solid", fgColor="DCFCE7")
+            elif is_summary or col_i in (3, 9):
+                cell.font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+            else:
+                cell.font = Font(name="Calibri", size=10, color="1E293B")
+            cell.alignment = Alignment(horizontal="center" if col_i in (2, 6, 9, 10) else "left", vertical="center", wrap_text=True)
 
 
 def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, helpers):
-    """Jalankan seluruh modul analitik lanjutan pada workbook."""
+    """Jalankan seluruh modul analitik lanjutan & Decision Science pada workbook."""
     if not global_ranked:
         return
 
@@ -821,7 +1157,7 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
     ) or 1
     max_tiket_global = max((int(x.get("jumlah") or 0) * 3 for x in global_ranked), default=1) or 1
 
-    # Hitung metrik per item terlebih dahulu agar bisa dipakai di seluruh tab
+    # Hitung metrik per item terlebih dahulu
     for it in global_ranked:
         db_key = _norm_instansi_key(it.get("instansi"))
         kuota_form = int(it.get("jumlah") or 0)
@@ -859,12 +1195,11 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
             rasio_sub_inst = None
             est_rasio_skb = (float(it["rasio"]) / 3.0) if it.get("rasio") is not None else None
 
-        import math
         comp_gaji = gaji_tengah / max_gaji_global
         comp_tiket = tiket_skb / max_tiket_global
         comp_prodi = 1.0 / jml_prodi
         comp_filter = f_score_100 / 100.0
-        comp_density = (1.0 / (1.0 + math.log1p(max(rasio_sub_inst, 0.0)))) if rasio_sub_inst is not None else 0.5
+        comp_density = (1.0 / (1.0 + math.log1p(max(est_rasio_skb, 0.0)))) if est_rasio_skb is not None else 0.5
 
         roi_score = round(
             100.0 * (0.35 * comp_gaji + 0.25 * comp_tiket + 0.20 * comp_prodi + 0.10 * comp_filter + 0.10 * comp_density),
@@ -888,6 +1223,9 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
         it["_filter_cat"] = f_cat
         it["_roi_score"] = roi_score
         it["_limpahan_pasal40"] = limpahan_map.get(unit_key, "-")
+
+    compute_pareto_frontier(global_ranked)
+    dq_rows = compute_data_quality_audit(global_ranked, conn, pengadaan)
 
     # Peta item per sheet
     sheet_items_map = {"Semua Formasi": global_ranked}
@@ -934,7 +1272,6 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
             if val:
                 existing_headers[val] = get_column_letter(c_i)
 
-        # Pastikan kolom dasar Tiket SKB & Jml Prodi tersedia jika belum ditambahkan ig_bkn_stats
         extra_cols = []
         if "Tiket SKB (3x)" not in existing_headers:
             extra_cols.append(("Tiket SKB (3x)", 15, "tiket_skb"))
@@ -951,6 +1288,7 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
             ("Skor Filter Alami (0-100)", 19, "filter_score_100"),
             ("Kategori Filter Alami", 18, "filter_cat"),
             ("Limpahan Pasal 40", 24, "limpahan_pasal40"),
+            ("Status Pareto", 18, "pareto_status"),
             ("Indeks ROI (0-100)", 18, "roi_score"),
         ])
 
@@ -981,6 +1319,11 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
             c1_cell.border = ctx_border
 
         last_data_r = DATA_START_ROW + len(s_items) - 1
+        tiket_let = existing_headers["Tiket SKB (3x)"]
+        prodi_let = existing_headers["Jml Prodi"]
+        rasio_let = existing_headers["Est. Rasio SKB Riil"]
+        gaji_let = existing_headers["Gaji Tengah (Rp)"]
+        flt_let = existing_headers["Skor Filter Alami (0-100)"]
 
         for idx_it, item in enumerate(s_items):
             r = DATA_START_ROW + idx_it
@@ -1006,7 +1349,11 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
                     cell.alignment = Alignment(horizontal="center", vertical="center")
                 elif field_key == "est_rasio_skb":
                     er = item["_est_rasio_skb_riil"]
-                    cell.value = f"1 : {er:,.2f}".replace(".", ",") if er is not None else "-"
+                    if er is not None:
+                        cell.value = round(float(er), 2)
+                        cell.number_format = '"1 : "#,##0.00'
+                    else:
+                        cell.value = "-"
                     cell.font = Font(
                         name="Calibri",
                         size=11,
@@ -1062,14 +1409,30 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
                     if is_limp:
                         cell.fill = PatternFill(fill_type="solid", fgColor="DCFCE7")
                     cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                elif field_key == "pareto_status":
+                    pstat = item.get("_pareto_status") or "-"
+                    cell.value = pstat
+                    is_par = pstat == "PARETO OPTIMAL"
+                    cell.font = Font(name="Calibri", size=10, bold=is_par, color="15803D" if is_par else "64748B")
+                    if is_par:
+                        cell.fill = PatternFill(fill_type="solid", fgColor="DCFCE7")
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
                 elif field_key == "roi_score":
-                    cell.value = item["_roi_score"]
+                    # Rumus MCDA dinamis terhubung langsung ke Panel Bobot di sheet 'Analisis Strategis'!D5:H5
+                    cell.value = (
+                        f"=ROUND(100*("
+                        f"'Analisis Strategis'!$D$5*IF(ISNUMBER({gaji_let}{r}),{gaji_let}{r}/{max_gaji_global},0)+"
+                        f"'Analisis Strategis'!$E$5*IFERROR({tiket_let}{r}/{max_tiket_global},0)+"
+                        f"'Analisis Strategis'!$F$5*IFERROR(1/MAX({prodi_let}{r},1),0)+"
+                        f"'Analisis Strategis'!$G$5*IFERROR({flt_let}{r}/100,0)+"
+                        f"'Analisis Strategis'!$H$5*IF(ISNUMBER({rasio_let}{r}),1/(1+LN(1+MAX({rasio_let}{r},0))),0.5)"
+                        f")/IF('Analisis Strategis'!$I$5>0,'Analisis Strategis'!$I$5,1),1)"
+                    )
                     cell.font = Font(name="Calibri", size=11, bold=True, color="5B21B6")
                     cell.number_format = "0.0"
                     cell.alignment = Alignment(horizontal="center", vertical="center")
 
         usia_let = existing_headers["Batas Usia (Thn)"]
-        flt_let = existing_headers["Skor Filter Alami (0-100)"]
         roi_let = existing_headers["Indeks ROI (0-100)"]
 
         ws.conditional_formatting.add(
@@ -1100,6 +1463,7 @@ def run_advanced_pipeline(wb, conn, pengadaan, global_ranked, scrape_display, he
         wb,
         global_ranked,
         velocity_records,
+        dq_rows,
         prev_lbl,
         curr_lbl,
         scrape_display,
@@ -1170,7 +1534,7 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
 
     ranked_by_roi = sorted(
         enumerate(global_ranked, start=DATA_START_ROW),
-        key=lambda pair: (-float(pair[1].get("_roi_score", 0.0)), pair[0]),
+        key=lambda pair: (0 if pair[1].get("_is_pareto") else 1, -float(pair[1].get("_roi_score", 0.0)), pair[0]),
     )
     default_rows = [pair[0] for pair in ranked_by_roi[:5]]
     while len(default_rows) < 5:
@@ -1213,14 +1577,15 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
         ("Kuota Kebutuhan", col_map_master["Kebutuhan"], '#,##0" orang"', "Jumlah kursi formasi"),
         ("Tiket SKB (3x)", col_map_master["Tiket SKB (3x)"], '#,##0" peserta"', "Batas peserta lolos SKD ke SKB"),
         ("Jml Prodi", col_map_master["Jml Prodi"], '#,##0" prodi"', "Makin sedikit makin kecil persaingan"),
-        ("Est. Rasio SKB Riil", col_map_master["Est. Rasio SKB Riil"], "@", "Estimasi pesaing submit per tiket SKB"),
+        ("Est. Rasio SKB Riil", col_map_master["Est. Rasio SKB Riil"], '"1 : "#,##0.00', "Estimasi pesaing submit per tiket SKB"),
         ("Estimasi Gaji", col_map_master["Estimasi Gaji"], "@", "Rentang penghasilan bulanan"),
         ("Batas Usia (Thn)", col_map_master["Batas Usia (Thn)"], '#,##0" thn"', "Maksimal usia pelamar"),
         ("Ikatan Dinas", col_map_master["Ikatan Dinas"], "@", "Durasi wajib mengabdi tanpa pindah"),
         ("Struktur SKB Terdeteksi", col_map_master["Struktur SKB Terdeteksi"], "@", "Komponen tes SKB (bobot 60%)"),
         ("Skor Filter Alami (0-100)", col_map_master["Skor Filter Alami (0-100)"], '0" / 100"', "Hambatan syarat administrasi (TOEFL/IPK/Akred)"),
         ("Limpahan Pasal 40", col_map_master["Limpahan Pasal 40"], "@", "Potensi limpahan kursi khusus di unit sama"),
-        ("Indeks ROI (0-100)", col_map_master["Indeks ROI (0-100)"], "0.0", "Skor komposit gaji, kuota, prodi & filter"),
+        ("Status Pareto", col_map_master["Status Pareto"], "@", "Optimalitas trade-off gaji vs persaingan"),
+        ("Indeks ROI (0-100)", col_map_master["Indeks ROI (0-100)"], "0.0", "Skor dinamis MCDA (mengikuti bobot Analisis Strategis)"),
     ]
 
     for offset, (label, m_col, num_fmt, hint) in enumerate(spec_rows):
@@ -1237,19 +1602,19 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
 
         for p_idx in range(5):
             col_let = get_column_letter(3 + p_idx)
-            formula = f'=IFERROR(INDEX(\'Semua Formasi\'!${m_col}${DATA_START_ROW}:${m_col}${last_master_r}, {col_let}$5 - {DATA_START_ROW - 1}), "-")'
+            formula = f'=IFERROR(INDEX('Semua Formasi'!${m_col}${DATA_START_ROW}:${m_col}${last_master_r}, {col_let}$5 - {DATA_START_ROW - 1}), "-")'
             c_val = sim_ws.cell(row=r, column=3 + p_idx, value=formula)
             c_val.font = Font(
                 name="Calibri",
                 size=11 if is_highlight else 10,
-                bold=is_highlight or label in ("Instansi", "Kuota Kebutuhan", "Tiket SKB (3x)", "Estimasi Gaji", "Est. Rasio SKB Riil"),
+                bold=is_highlight or label in ("Instansi", "Kuota Kebutuhan", "Tiket SKB (3x)", "Estimasi Gaji", "Est. Rasio SKB Riil", "Status Pareto"),
                 color="5B21B6" if is_highlight else "0F172A",
             )
             c_val.number_format = num_fmt
             c_val.fill = r_fill
             c_val.border = thin_border
             c_val.alignment = Alignment(
-                horizontal="center" if num_fmt != "@" or label in ("Jenis Formasi", "Penempatan", "Est. Rasio SKB Riil", "Limpahan Pasal 40") else "left",
+                horizontal="center" if num_fmt != "@" or label in ("Jenis Formasi", "Penempatan", "Limpahan Pasal 40", "Status Pareto") else "left",
                 vertical="center",
                 wrap_text=True,
             )

@@ -1,8 +1,8 @@
-# CPNS 2026 Formasi Scraper & Recruitment Analytics Engine
+# CPNS 2026 Formasi Scraper & Decision Science Analytics Engine
 
-Sistem **ETL (*Extract, Transform, Load*)**, pemantau perubahan katalog formasi secara historis, serta mesin analitik peluang berbasis **Python**, **SQLite**, dan **OpenPyXL** untuk data seleksi CPNS 2026 (SSCASN BKN).
+Sistem **ETL (*Extract, Transform, Load*)**, pelacakan historis berbasis *Change Data Capture*, serta mesin **Decision Science & Multi-Criteria Decision Analysis (MCDA)** menggunakan **Python**, **SQLite**, dan **OpenPyXL** untuk seleksi CPNS 2026 (SSCASN BKN).
 
-Proyek ini dirancang khusus untuk mengunduh katalog formasi publik secara aman tanpa menyentuh endpoint pasca-login (aman bagi akun maupun NIK pribadi), menyimpan rekam jejak perubahan data di SQLite, serta menghasilkan laporan analitik multi-sheet Excel siap pakai.
+Proyek ini dirancang untuk mengunduh katalog formasi publik secara aman tanpa menyentuh endpoint pasca-login (aman bagi akun maupun NIK pribadi), menyimpan rekam jejak perubahan data di SQLite, serta menghasilkan workbook analitik interaktif siap pakai.
 
 ---
 
@@ -18,14 +18,15 @@ Proyek ini dirancang khusus untuk mengunduh katalog formasi publik secara aman t
 * **Penyimpanan Snapshot Pelamar Nasional (`ig_bkn_history`):** Menyimpan data rilis statistik pelamar nasional resmi BKN lintas tanggal untuk analisis laju pendaftaran (*time-series*).
 * **Kueri Instan Offline (`./cek_ringkasan.sh`):** Menampilkan rekap kuota per instansi, jabatan, dan wilayah dalam `< 0,1 detik` langsung dari SQLite tanpa mengirim permintaan ke server BKN.
 
-### 3. Mesin Analitik Lanjutan & Laporan Excel (`scripts/`)
-Menghasilkan workbook `.xlsx` interaktif yang dilengkapi grafik dinamis, *conditional formatting*, *data validation*, serta pemodelan kuantitatif berikut:
+### 3. Mesin Decision Science & Laporan Excel (`scripts/`)
+Menghasilkan workbook `.xlsx` interaktif dengan grafik dinamis, *conditional formatting*, *data validation*, serta pemodelan kuantitatif berikut:
 * **Estimasi Persaingan Riil (`Est. Rasio SKB Riil` & `Pangsa Kuota Instansi`):** Menghitung rasio pelamar yang *sudah submit* berkas dibagi kuota tiket SKB (`3x kuota`), dibobot dengan pangsa kursi formasi terhadap total kursi instansi dan tingkat keterbukaan program studi pesaing.
-* **Time-Series *Applicant Velocity* & *Sleeping Giant* Detector:** Menghitung laju pertambahan pelamar harian (`+Pelamar/Hari`) dan kecepatan submit (`+Submit/Hari`) antar-rilis BKN, menandai instansi dengan rasio submit `< 20%` (*Sleeping Giant*), serta memproyeksikan rasio akhir hingga penutupan pendaftaran.
+* **Dynamic MCDA Weights (`Indeks ROI 0-100`):** Panel parameter bobot interaktif pada tab `Analisis Strategis` yang terhubung langsung lewat rumus Excel ke seluruh sheet, memungkinkan simulasi sensitivitas skenario (*Seimbang* vs *Fokus Peluang Lolos*) secara real-time.
+* **Pareto Frontier Optimization & Scatter Plot:** Mengidentifikasi formasi `PARETO OPTIMAL` yang tidak terdominasi secara bersamaan pada dimensi **Gaji Tengah tertinggi** dan **Est. Rasio SKB Riil terendah**, lengkap dengan peta visual *XY Scatter Chart*.
+* **Time-Series *Applicant Velocity* & Pita Proyeksi (`P10 - P50 - P90`):** Menghitung laju pertambahan pelamar harian (`+Pelamar/Hr`), mendeteksi instansi *Sleeping Giant* (`% Submit < 20%`), serta memproyeksikan rentang rasio penutupan skenario konservatif (`P10`), baseline linear (`P50`), dan lonjakan konversi *draft* (`P90`).
 * **NLP / Regex *Text-Mining* Persyaratan (`Skor Filter Alami 0-100`):** Mengekstrak ambang IPK minimal, syarat bahasa asing (`TOEFL/IELTS/TOEIC`), peringkat akreditasi (`Unggul/A`), sertifikasi kompetensi/STR, batas usia maksimal, ikatan dinas, serta struktur tes SKB (CAT BKN vs Non-CAT).
-* **Indeks ROI Formasi (`0-100`) & Arbitrase Regional:** Menyusun peringkat *Hidden Gem* berdasarkan skor komposit gaji tengah, tiket SKB, eksklusivitas prodi, filter alami, dan kelonggaran instansi, serta membandingkan peluang penempatan **Pusat (Jakarta)** vs **Daerah**.
-* **Exact Unit Matching Pasal 40 (PermenPANRB 18/2026):** Mencocokkan alokasi formasi Umum dengan alokasi Kebutuhan Khusus (*Cum Laude*, Disabilitas, Putra/Putri Daerah) pada instansi, jabatan, lokasi unit, dan kualifikasi pendidikan yang persis sama sebagai indikator potensi limpahan kursi.
-* **Tab `Simulasi Pilihan`:** Perbandingan interaktif hingga 5 formasi incaran via dropdown baris disertai kalkulator integrasi nilai akhir **SKD (40%) + SKB (60%)**.
+* **Arbitrase Regional & Exact Unit Matching Pasal 40:** Membandingkan peluang penempatan **Pusat (Jakarta)** vs **Daerah** per jabatan serta mencocokkan kursi Umum dengan Kebutuhan Khusus pada unit lokasi dan kualifikasi pendidikan yang identik.
+* **Data Quality & Coverage Audit Scorecard:** Mengukur kelengkapan gaji, presisi geokoding wilayah, cakupan rilis BKN, dan integritas metadata secara transparan di setiap laporan.
 
 ---
 
@@ -44,83 +45,27 @@ Menghasilkan workbook `.xlsx` interaktif yang dilengkapi grafik dinamis, *condit
 │   ├── cek_ringkasan.py         # Kueri ringkasan cepat dari SQLite
 │   ├── export_excel.py          # Generator workbook Excel multi-sheet & Dashboard
 │   ├── ig_bkn_stats.py          # Modul statistik pelamar nasional resmi BKN
-│   └── advanced_analytics.py    # Mesin ROI, Applicant Velocity, Arbitrase Regional & Pasal 40
+│   └── advanced_analytics.py    # Mesin MCDA, Pareto Frontier, Velocity P10-P90 & Data Quality
 └── tests/                       # Unit test suite
 ```
 
 ---
 
-## Instalasi & Dependencies
+## Instalasi & Cara Menjalankan
 
-Modul inti pemantau (`pemantau/`) berjalan menggunakan **Python 3.10+ Standard Library** (`urllib`, `sqlite3`, `json`), sedangkan generator laporan Excel (`scripts/export_excel.py`) membutuhkan pustaka `openpyxl`.
-
-1. **Pastikan Python 3.10+ terpasang:**
 ```bash
-python3 --version
-```
-2. **Install dependensi (`openpyxl`):**
-   * **Ubuntu / Debian / WSL (disarankan):**
-```bash
+# 1. Install dependensi (Ubuntu / Debian / WSL)
 sudo apt update && sudo apt install -y python3-openpyxl
-```
-   * **Alternatif via `pip` (Virtual Environment):**
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-```
-3. **Beri izin eksekusi pada skrip shell (jika baru *clone*):**
-```bash
 chmod +x cek_ringkasan.sh update_dan_export.sh
-```
 
----
-
-## Cara Menjalankan (Quick Start)
-
-1. **Tarik data terbaru BKN ke SQLite dan langsung ekspor ke Excel:**
-```bash
+# 2. Tarik data terbaru BKN ke SQLite & ekspor ke Excel
 ./update_dan_export.sh
-```
-2. **Ekspor laporan Excel langsung dari database lokal (0 request ke server BKN):**
-```bash
+
+# 3. Ekspor laporan Excel langsung dari database lokal (0 request ke server BKN)
 python3 scripts/export_excel.py
-```
-3. **Cek ringkasan kuota di terminal tanpa mengunduh ulang API:**
-```bash
-./cek_ringkasan.sh
-```
 
----
-
-## Cheat Sheet Perintah Harian
-
-```bash
-# 1. Cek ringkasan cepat di terminal (< 0,1 detik | 0 request API BKN)
+# 4. Cek ringkasan kuota instan di terminal (< 0,1 detik | offline)
 ./cek_ringkasan.sh
 ./cek_ringkasan.sh --jatim
 ./cek_ringkasan.sh --madiun
-./cek_ringkasan.sh --jakarta
-./cek_ringkasan.sh --wilayah "Ponorogo"
-./cek_ringkasan.sh --jatim "S-1 Teknik Informatika"
-
-# 2. Update database BKN + ekspor ke Excel
-./update_dan_export.sh          # Menghormati cooldown 30 menit & WAF lock
-./update_dan_export.sh --force  # Lewati cooldown 30 menit
-
-# 3. Update database SQLite saja (tanpa ekspor Excel)
-python3 -m pemantau --once
-
-# 4. Jalankan unit test
-python3 -m unittest discover -s tests
 ```
-
-### Panduan Pengisian Filter saat Ekspor Excel (`scripts/export_excel.py`)
-
-| No. | Kolom Filter | Contoh Pengisian |
-| :---: | :--- | :--- |
-| **1** | **Nama Instansi** | `[Enter]` = Semua instansi (atau ketik nama instansi tertentu) |
-| **2** | **Nama Jabatan** | `[Enter]` = Semua jabatan (contoh: `Pranata Komputer`) |
-| **3a** | **Tingkat Pemerintah** | `[Enter]` = Semua \| Pilihan: `PUSAT`, `PEMPROV`, `KAB-KOTA`, `PROVINSI`, `PULAU` |
-| **3b** | **Nama Wilayah** | `[Enter]` = Nasional \| Contoh: `Jawa Timur, Ponorogo, Jakarta` |
-| **4** | **Jenis Formasi** | `UMUM, LULUSAN TERBAIK` |
-| **5** | **Nama Pendidikan** | `S-1 Sistem Informasi` (atau gabung koma untuk beberapa prodi) |
