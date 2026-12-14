@@ -532,7 +532,17 @@ def append_ig_bkn_to_dashboard(wb):
                 alignment=Alignment(horizontal="center", vertical="center", wrap_text=True),
             )
 
-        for i, (inst_name, pelamar, submit) in enumerate(IG_BKN_INSTANSI_STATS, start=1):
+        def _rasio_sort_key(item):
+            inst, pel, _sub = item
+            k = _match_kuota(inst, kuota_map)
+            if k and k > 0:
+                r = round(pel / k, 2)
+                grup = 0 if r < 10 else (1 if r <= 25 else 2)
+                return (grup, r, -k, pel)
+            return (3, float('inf'), 0, pel)
+
+        sorted_stats = sorted(IG_BKN_INSTANSI_STATS, key=_rasio_sort_key)
+        for i, (inst_name, pelamar, submit) in enumerate(sorted_stats, start=1):
             r = first_data_row + i - 1
             ws.row_dimensions[r].height = 28 if len(inst_name) > 55 else 20
             row_fill = fill_zebra if i % 2 == 0 else None
