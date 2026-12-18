@@ -9,33 +9,33 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-IG_BKN_UPDATED_AT = "17 Desember 2026 Pukul 08.00 WIB"
+IG_BKN_UPDATED_AT = "18 Desember 2026 Pukul 09.00 WIB"
 
 # Format: (Nama Instansi sesuai IG BKN, Jumlah Pelamar, Jumlah Submit)
 IG_BKN_INSTANSI_STATS = [
-    ("Kementerian Kesehatan", 49290, 28023),
-    ("Kementerian Kehutanan", 306991, 180039),
-    ("Kementerian Agama", 34670, 22020),
-    ("Kejaksaan Republik Indonesia", 10361, 4491),
-    ("Kementerian Pendidikan Tinggi, Sains, dan Teknologi", 78294, 40852),
-    ("Mahkamah Agung RI", 78826, 32145),
-    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 24424, 13421),
-    ("Badan Pusat Statistik", 174023, 105358),
-    ("Kementerian Keuangan", 44535, 26137),
-    ("Badan Intelijen Negara", 6711, 1782),
-    ("Kementerian Imigrasi dan Pemasyarakatan", 259588, 151922),
-    ("Kepolisian Negara", 17778, 8020),
-    ("Kementerian Kelautan dan Perikanan", 57396, 34260),
-    ("Kementerian Luar Negeri", 7852, 3322),
-    ("Kementerian Pendidikan Dasar dan Menengah", 91762, 44622),
-    ("Badan Pengawasan Keuangan dan Pembangunan", 81315, 48897),
-    ("Badan Gizi Nasional", 77209, 39976),
-    ("Kementerian Pertanian", 115583, 68979),
-    ("Badan Pemeriksa Keuangan", 50203, 26405),
-    ("Kementerian Koperasi", 60536, 36636),
-    ("Badan Siber dan Sandi Negara", 22424, 5439),
-    ("Kementerian Hak Asasi Manusia", 135432, 83930),
-    ("Kementerian Hukum", 182335, 114332),
+    ("Kementerian Kesehatan", 54957, 33483),
+    ("Kementerian Kehutanan", 341558, 210770),
+    ("Kementerian Agama", 38434, 26061),
+    ("Kejaksaan Republik Indonesia", 11618, 5814),
+    ("Kementerian Pendidikan Tinggi, Sains, dan Teknologi", 91971, 53400),
+    ("Mahkamah Agung RI", 85845, 40056),
+    ("Kementerian Kependudukan Dan Pembangunan Keluarga/Badan Kependudukan Dan Keluarga Berencana Nasional", 27787, 16704),
+    ("Badan Pusat Statistik", 197565, 127873),
+    ("Kementerian Keuangan", 49582, 30872),
+    ("Badan Intelijen Negara", 7215, 2171),
+    ("Kementerian Imigrasi dan Pemasyarakatan", 287625, 177461),
+    ("Kepolisian Negara", 19135, 9500),
+    ("Kementerian Kelautan dan Perikanan", 64861, 41142),
+    ("Kementerian Luar Negeri", 8792, 4156),
+    ("Kementerian Pendidikan Dasar dan Menengah", 102485, 54735),
+    ("Badan Pengawasan Keuangan dan Pembangunan", 90068, 57164),
+    ("Badan Gizi Nasional", 86876, 48462),
+    ("Kementerian Pertanian", 130244, 82730),
+    ("Badan Pemeriksa Keuangan", 54348, 30472),
+    ("Kementerian Koperasi", 66772, 42508),
+    ("Badan Siber dan Sandi Negara", 23052, 6241),
+    ("Kementerian Hak Asasi Manusia", 147639, 95474),
+    ("Kementerian Hukum", 202095, 132462),
 ]
 
 IG_BKN_TOTAL_PELAMAR = sum(x[1] for x in IG_BKN_INSTANSI_STATS)
@@ -48,9 +48,17 @@ def _load_db_kuota_map():
         return {}
     try:
         conn = sqlite3.connect(str(db_path))
-        rows = conn.execute(
-            "SELECT UPPER(TRIM(instansi)), SUM(jumlah) FROM formasi WHERE active=1 GROUP BY UPPER(TRIM(instansi))"
-        ).fetchall()
+        cols = {r[1].lower() for r in conn.execute("PRAGMA table_info(formasi)").fetchall()}
+        if "jenis_pengadaan" in cols:
+            rows = conn.execute(
+                "SELECT UPPER(TRIM(instansi)), SUM(jumlah) FROM formasi "
+                "WHERE active=1 AND UPPER(COALESCE(jenis_pengadaan, 'CPNS'))='CPNS' "
+                "GROUP BY UPPER(TRIM(instansi))"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT UPPER(TRIM(instansi)), SUM(jumlah) FROM formasi WHERE active=1 GROUP BY UPPER(TRIM(instansi))"
+            ).fetchall()
         conn.close()
         return {r[0]: int(r[1] or 0) for r in rows if r[0]}
     except Exception:
@@ -70,8 +78,10 @@ def _match_kuota(ig_name, kuota_map):
     if alt and alt in kuota_map:
         return kuota_map[alt]
     for db_inst, val in kuota_map.items():
-        if key in db_inst or db_inst in key:
+        if len(key) >= 6 and len(db_inst) >= 6 and (key in db_inst or db_inst in key):
+            print(f"  [WARN] Substring match kuota IG BKN: '{ig_name}' -> '{db_inst}' ({val})")
             return val
+    print(f"  [WARN] Kuota DB tidak ditemukan untuk instansi IG BKN: '{ig_name}'")
     return 0
 
 
@@ -123,9 +133,10 @@ def _badge_style_for_ratio(ratio_val):
     font_red = Font(name="Calibri", size=10, bold=True, color="991B1B")
     if ratio_val is None or ratio_val <= 0:
         return None, Font(name="Calibri", size=10, color="6B7280")
-    if ratio_val < 10:
+    r_disp = round(ratio_val, 2)
+    if r_disp < 10:
         return fill_green, font_green
-    if ratio_val <= 25:
+    if r_disp <= 25:
         return fill_amber, font_amber
     return fill_red, font_red
 
@@ -301,22 +312,22 @@ def _append_skb_analysis_to_formasi_sheets(wb):
             else:
                 c3 = ws.cell(row=r, column=c_rasio_skb, value="-")
 
-            ideal_lbl = "IDEAL (1-2 Prodi + Syarat Filter)" if has_cert else "POTENSIAL (1-2 Prodi)"
+            ideal_lbl = "IDEAL (Est. 1-2 Prodi + Syarat Filter)" if has_cert else "POTENSIAL (Est. 1-2 Prodi)"
             pre_formula = (
-                f'IF({kuota_let}{r}>=10, "WASPADA ZONA PERANG (Kuota >=10)", '
+                f'IF({kuota_let}{r}>=10, "WASPADA (Est. Pra-Data, Kuota >=10)", '
                 f'IF(AND(ISNUMBER({prodi_let}{r}), {prodi_let}{r}<=2, {kuota_let}{r}<=2), "{ideal_lbl}", '
-                f'IF(AND(ISNUMBER({prodi_let}{r}), {prodi_let}{r}<=3, {kuota_let}{r}>=3), "BAGUS (Prodi Terbatas)", '
+                f'IF(AND(ISNUMBER({prodi_let}{r}), {prodi_let}{r}<=3, {kuota_let}{r}>=3), "BAGUS (Est. Prodi Terbatas)", '
                 f'IF(OR(NOT(ISNUMBER({prodi_let}{r})), {prodi_let}{r}>=5), '
-                f'IF({kuota_let}{r}<=2, "KETAT (Banyak Prodi)", "SEDANG (Banyak Prodi)"), '
-                f'"SEDANG (3-4 Prodi)"))))'
+                f'IF({kuota_let}{r}<=2, "KETAT (Est. Banyak Prodi)", "SEDANG (Est. Banyak Prodi)"), '
+                f'"SEDANG (Est. 3-4 Prodi)"))))'
             )
 
             if pelamar_let:
                 strat_formula = (
                     f'=IF(ISNUMBER({pelamar_let}{r}), '
                     f'IF({pelamar_let}{r}<={tiket_let}{r}, "AMAN (<= 3x Kuota)", '
-                    f'IF(({pelamar_let}{r}/{tiket_let}{r})<=3.33, "RENDAH (Peluang Tinggi)", '
-                    f'IF(({pelamar_let}{r}/{tiket_let}{r})<=8.33, "SEDANG (Persaingan Normal)", "KETAT (Zona Perang)"))), '
+                    f'IF(ROUND({pelamar_let}{r}/{kuota_let}{r}, 2)<10, "RENDAH (Peluang Tinggi)", '
+                    f'IF(ROUND({pelamar_let}{r}/{kuota_let}{r}, 2)<=25, "SEDANG (Persaingan Normal)", "KETAT (Zona Perang)"))), '
                     f'{pre_formula})'
                 )
             else:
@@ -455,6 +466,17 @@ def append_ig_bkn_to_dashboard(wb):
             border=border_sep_left,
             alignment=Alignment(horizontal="center", vertical="center"),
         )
+        _style_merged_range(
+            ws,
+            start_row,
+            21,
+            23,
+            value="BASIS SUBMIT RIIL (SELESAI DAFTAR)",
+            font=font_banner,
+            fill=fill_navy,
+            border=border_sep_left,
+            alignment=Alignment(horizontal="center", vertical="center"),
+        )
 
         ws.row_dimensions[kpi_row].height = 24
         kpis = [
@@ -487,6 +509,21 @@ def append_ig_bkn_to_dashboard(wb):
             ),
             font=font_kpi_lbl,
             fill=fill_sub_side,
+            border=border_sep_left,
+            alignment=Alignment(horizontal="center", vertical="center"),
+        )
+        _style_merged_range(
+            ws,
+            kpi_row,
+            21,
+            23,
+            value=(
+                f'="Rendah: "&COUNTIF(W{first_data_row}:W{last_data_row},"RENDAH")'
+                f'&"  |  Sedang: "&COUNTIF(W{first_data_row}:W{last_data_row},"SEDANG")'
+                f'&"  |  Ketat: "&COUNTIF(W{first_data_row}:W{last_data_row},"KETAT")'
+            ),
+            font=font_kpi_lbl,
+            fill=fill_sub,
             border=border_sep_left,
             alignment=Alignment(horizontal="center", vertical="center"),
         )
@@ -528,6 +565,23 @@ def append_ig_bkn_to_dashboard(wb):
                 value=title,
                 font=font_th,
                 fill=fill_navy_side,
+                border=brd,
+                alignment=Alignment(horizontal="center", vertical="center", wrap_text=True),
+            )
+        submit_headers = [
+            (21, 21, "Rasio Submit (1 : X)", border_sep_left),
+            (22, 22, "Rasio SKB Submit", border_cell),
+            (23, 23, "Status (Submit)", border_cell),
+        ]
+        for c1, c2, title, brd in submit_headers:
+            _style_merged_range(
+                ws,
+                th_row,
+                c1,
+                c2,
+                value=title,
+                font=font_th,
+                fill=fill_navy,
                 border=brd,
                 alignment=Alignment(horizontal="center", vertical="center", wrap_text=True),
             )
@@ -605,6 +659,29 @@ def append_ig_bkn_to_dashboard(wb):
                 alignment=Alignment(horizontal="center", vertical="center"),
             )
 
+            ratio_sub = (submit / kuota_inst) if kuota_inst > 0 else None
+            sub_fill, sub_font = _badge_style_for_ratio(ratio_sub)
+            _style_merged_range(
+                ws, r, 21, 21,
+                value=f'=IF(ISNUMBER(M{r}), IF(M{r}>0, ROUND(J{r}/M{r}, 2), "-"), "-")',
+                font=font_td, fill=row_fill, border=border_sep_left,
+                alignment=Alignment(horizontal="center", vertical="center"),
+                num_format="0.00",
+            )
+            _style_merged_range(
+                ws, r, 22, 22,
+                value=f'=IF(ISNUMBER(Q{r}), IF(Q{r}>0, ROUND(J{r}/Q{r}, 2), "-"), "-")',
+                font=font_td, fill=row_fill, border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"),
+                num_format="0.00",
+            )
+            _style_merged_range(
+                ws, r, 23, 23,
+                value=f'=IF(U{r}="-", "-", IF(U{r}<10, "RENDAH", IF(U{r}<=25, "SEDANG", "KETAT")))',
+                font=sub_font, fill=sub_fill or row_fill, border=border_cell,
+                alignment=Alignment(horizontal="center", vertical="center"),
+            )
+
         ws.row_dimensions[tot_row].height = 22
         _style_merged_range(ws, tot_row, 2, 2, value="", font=font_tot, fill=fill_total, border=border_cell)
         _style_merged_range(
@@ -645,10 +722,60 @@ def append_ig_bkn_to_dashboard(wb):
             font=font_tot, fill=fill_total, border=border_cell,
             alignment=Alignment(horizontal="center", vertical="center"),
         )
+        _style_merged_range(
+            ws, tot_row, 21, 21,
+            value=f'=IF(M{tot_row}>0, ROUND(J{tot_row}/M{tot_row}, 2), "-")',
+            font=font_tot, fill=fill_total, border=border_sep_left,
+            alignment=Alignment(horizontal="center", vertical="center"),
+            num_format="0.00",
+        )
+        _style_merged_range(
+            ws, tot_row, 22, 22,
+            value=f'=IF(Q{tot_row}>0, ROUND(J{tot_row}/Q{tot_row}, 2), "-")',
+            font=font_tot, fill=fill_total, border=border_cell,
+            alignment=Alignment(horizontal="center", vertical="center"),
+            num_format="0.00",
+        )
+        _style_merged_range(
+            ws, tot_row, 23, 23,
+            value=f'=IF(U{tot_row}="-", "-", IF(U{tot_row}<10, "RENDAH", IF(U{tot_row}<=25, "SEDANG", "KETAT")))',
+            font=font_tot, fill=fill_total, border=border_cell,
+            alignment=Alignment(horizontal="center", vertical="center"),
+        )
 
-        side_widths = {"Q": 10, "R": 10, "S": 17, "T": 16}
+        side_widths = {"Q": 10, "R": 10, "S": 17, "T": 16, "U": 18, "V": 17, "W": 16}
         for col_let, w in side_widths.items():
             if (ws.column_dimensions[col_let].width or 0) < w:
                 ws.column_dimensions[col_let].width = w
+
+        cf_rules = [
+            ("RENDAH", PatternFill("solid", fgColor="DCFCE7"), Font(name="Calibri", size=10, bold=True, color="166534")),
+            ("SEDANG", PatternFill("solid", fgColor="FEF3C7"), Font(name="Calibri", size=10, bold=True, color="92400E")),
+            ("KETAT", PatternFill("solid", fgColor="FEE2E2"), Font(name="Calibri", size=10, bold=True, color="991B1B")),
+        ]
+        for col_let in ("T", "W"):
+            rng_s = f"{col_let}{first_data_row}:{col_let}{last_data_row}"
+            for lbl, fl, fnt in cf_rules:
+                ws.conditional_formatting.add(
+                    rng_s,
+                    FormulaRule(formula=[f'{col_let}{first_data_row}="{lbl}"'], fill=fl, font=fnt),
+                )
+
+        note_row = tot_row + 1
+        ws.row_dimensions[note_row].height = 24
+        _style_merged_range(
+            ws,
+            note_row,
+            2,
+            23,
+            value=(
+                "Definisi resmi IG BKN: Pelamar = jumlah memilih formasi (termasuk draft belum submit; urutan tabel & status Q:T memakai basis Pelamar/batas atas). "
+                "Submit = jumlah menyelesaikan pendaftaran (status U:W memakai basis riil pra-verifikasi MS/TMS). Ambang rasio kursi: <10 RENDAH | 10-25 SEDANG | >25 KETAT."
+            ),
+            font=Font(name="Calibri", size=9, italic=True, color="334155"),
+            fill=fill_sub_side,
+            border=border_cell,
+            alignment=Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1),
+        )
 
     _append_skb_analysis_to_formasi_sheets(wb)
