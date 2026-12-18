@@ -1041,8 +1041,8 @@ def build_analisis_strategis_sheet(
         ws.row_dimensions[r].height = 26
 
         if vrec["kuota_db"] > 0:
-            p10_s = f"1:{vrec['rasio_p10']:,.1f}".replace(".", ",")
-            p90_s = f"1:{vrec['rasio_p90']:,.1f}".replace(".", ",")
+            p10_s = "1:" + f"{vrec['rasio_p10']:,.1f}".replace(",", "_").replace(".", ",").replace("_", ".")
+            p90_s = "1:" + f"{vrec['rasio_p90']:,.1f}".replace(",", "_").replace(".", ",").replace("_", ".")
             proj_txt = f"{vrec['sg_status']}  |  Rasio Akhir: {p10_s} s.d. {p90_s}"
         else:
             proj_txt = vrec["sg_status"]
@@ -1054,8 +1054,11 @@ def build_analisis_strategis_sheet(
         ws.cell(row=r, column=6, value=vrec["sub_curr"]).number_format = "#,##0"
         ws.cell(row=r, column=7, value=vrec["pct_sub"]).number_format = "0.0%"
         ws.cell(row=r, column=8, value=int(round(vrec["vel_pel"]))).number_format = '+#,##0"/hr"'
-        ws.cell(row=r, column=9, value=f"1 : {vrec['rasio_kursi_now']:,.2f}".replace(".", ",") if vrec["kuota_db"] > 0 else "-")
-        ws.cell(row=r, column=10, value=f"1 : {vrec['rasio_submit_now']:,.2f}".replace(".", ",") if vrec["kuota_db"] > 0 else "-")
+        c_rk = ws.cell(row=r, column=9, value=round(float(vrec["rasio_kursi_now"]), 2) if vrec["kuota_db"] > 0 else "-")
+        c_rs = ws.cell(row=r, column=10, value=round(float(vrec["rasio_submit_now"]), 2) if vrec["kuota_db"] > 0 else "-")
+        if vrec["kuota_db"] > 0:
+            c_rk.number_format = '"1 : "#,##0.00'
+            c_rs.number_format = '"1 : "#,##0.00'
         ws.cell(row=r, column=11, value=vrec["proj_p10"]).number_format = "#,##0"
         ws.cell(row=r, column=12, value=vrec["proj_p50"]).number_format = "#,##0"
         ws.cell(row=r, column=13, value=vrec["proj_p90"]).number_format = "#,##0"
