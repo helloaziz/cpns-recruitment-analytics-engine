@@ -4,7 +4,7 @@
 2. Time-Series Applicant Velocity & Confidence Band Proyeksi (P10 - P50 - P90)
 3. Text-Mining Skor Filter Alami (0-100) & Kategori Benteng Syarat
 4. Dynamic MCDA Weights, Pareto Frontier (Gaji vs Persaingan) & Arbitrase Regional
-5. Exact Unit Matching Pelimpahan Kuota Pasal 40 PermenPANRB 18/2026
+5. Exact Unit Matching Pelimpahan Kuota (Cek Aturan Resmi 2026)
 6. Data Quality & Coverage Audit Scorecard
 """
 
@@ -430,7 +430,7 @@ def compute_data_quality_audit(global_ranked, conn, pengadaan="CPNS"):
 
 
 def compute_exact_unit_limpahan_map(conn, pengadaan, global_ranked):
-    """Pencocokan langsung Pasal 40 pada unit lokasi, jabatan, dan kualifikasi pendidikan yang persis sama."""
+    """Pencocokan langsung pada unit lokasi, jabatan, dan kualifikasi pendidikan yang persis sama (cek aturan resmi 2026)."""
     if conn is None or not global_ranked:
         return {}, []
 
@@ -506,7 +506,7 @@ def compute_exact_unit_limpahan_map(conn, pengadaan, global_ranked):
 
 
 def build_optimalisasi_section_exact(dash_ws, opt_rows):
-    """Tulis Section 6 di Dashboard berdasarkan Exact Unit Matching Pasal 40."""
+    """Tulis Section 6 di Dashboard berdasarkan Exact Unit Matching (cek aturan resmi 2026)."""
     if not opt_rows:
         return
 
@@ -530,7 +530,7 @@ def build_optimalisasi_section_exact(dash_ws, opt_rows):
     t_cell = dash_ws.cell(
         row=start_title_r,
         column=2,
-        value="6. PETA POTENSI OPTIMALISASI FORMASI — EXACT UNIT MATCHING (PASAL 40 PERMENPANRB 18/2026)",
+        value="6. PETA POTENSI OPTIMALISASI FORMASI — EXACT UNIT MATCHING (CEK ATURAN RESMI 2026)",
     )
     t_cell.font = sec_font
 
@@ -1644,7 +1644,8 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
         sim_ws.cell(row=calc_hdr_r, column=c_i).fill = sub_fill
         sim_ws.cell(row=calc_hdr_r, column=c_i).border = thin_border
 
-    r_twk = calc_hdr_r + 1
+    r_jalur = calc_hdr_r + 1
+    r_twk = r_jalur + 1
     r_tiu = r_twk + 1
     r_tkp = r_tiu + 1
     r_skd_tot = r_tkp + 1
@@ -1656,18 +1657,27 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
     r_skb_100 = r_skb_w + 1
     r_final = r_skb_100 + 1
 
+    pg_formula = (
+        f'=IF(C{r_jalur}="UMUM",'
+        f'IF(AND(C{r_twk}>=65,C{r_tiu}>=80,C{r_tkp}>=166),"LULUS PG (UMUM)","TIDAK LULUS PG (UMUM)"),'
+        f'IF(OR(C{r_jalur}="LULUSAN TERBAIK",C{r_jalur}="DIASPORA"),'
+        f'IF(AND(C{r_tiu}>=85,C{r_skd_tot}>=311),"LULUS PG (CUMLAUDE/DIASPORA)","TIDAK LULUS PG (CUMLAUDE/DIASPORA)"),'
+        f'IF(AND(C{r_tiu}>=60,C{r_skd_tot}>=286),"LULUS PG (KHUSUS)","TIDAK LULUS PG (KHUSUS)")))'
+    )
+
     calc_defs = [
-        (r_twk, "Skor TWK (Tes Wawasan Kebangsaan)", 105, "PG: 65 | Maks: 150", "30 soal x 5 poin", True, "#,##0"),
-        (r_tiu, "Skor TIU (Tes Intelegensia Umum)", 140, "PG: 80 (Cum Laude: 85) | Maks: 175", "35 soal x 5 poin", True, "#,##0"),
-        (r_tkp, "Skor TKP (Tes Karakteristik Pribadi)", 195, "PG: 166 | Maks: 225", "45 soal x 1-5 poin", True, "#,##0"),
-        (r_skd_tot, "Total Skor SKD Mentah", f"=SUM(C{r_twk}:C{r_tkp})", "Maks: 550", "Akumulasi TWK + TIU + TKP", False, "#,##0"),
-        (r_skd_pg, "Status Passing Grade SKD (Jalur Umum)", f'=IF(AND(C{r_twk}>=65,C{r_tiu}>=80,C{r_tkp}>=166),"LULUS AMBANG BATAS","TIDAK LULUS PG")', "Wajib Lulus Ketiganya", "Syarat masuk pemeringkatan 3x kuota", False, "@"),
-        (r_skd_100, "Skor SKD Terkonversi (Skala 100)", f"=ROUND((C{r_skd_tot}/550)*100, 2)", "Bobot Akhir: 40%", "Kontribusi SKD = 40% x Skor SKD Skala 100", False, "0.00"),
+        (r_jalur, "Jalur Formasi (Cek PG)", "UMUM", "Dropdown Jalur", "Acuan historis PG 2024 — wajib cek KepmenPANRB PG 2026", True, "@"),
+        (r_twk, "Skor TWK (Tes Wawasan Kebangsaan)", 105, "Umum: 65 | Maks: 150", "30 soal x 5 poin", True, "#,##0"),
+        (r_tiu, "Skor TIU (Tes Intelegensia Umum)", 140, "Umum: 80 | Cum/Diaspora: 85 | Khusus: 60", "35 soal x 5 poin (Maks: 175)", True, "#,##0"),
+        (r_tkp, "Skor TKP (Tes Karakteristik Pribadi)", 195, "Umum: 166 | Maks: 225", "45 soal x 1-5 poin", True, "#,##0"),
+        (r_skd_tot, "Total Skor SKD Mentah", f"=SUM(C{r_twk}:C{r_tkp})", "Cum/Diaspora: >=311 | Khusus: >=286 | Maks: 550", "Akumulasi TWK + TIU + TKP", False, "#,##0"),
+        (r_skd_pg, "Status Passing Grade SKD", pg_formula, "Sesuai Jalur Dipilih", "Syarat masuk pemeringkatan 3x kuota (cek PG resmi 2026)", False, "@"),
+        (r_skd_100, "Skor SKD Terkonversi (Skala 100)", f"=(C{r_skd_tot}/550)*100", "Bobot Akhir: 40%", "Tanpa pembulatan antara (tampilan 2 desimal)", False, "0.00"),
         (r_skb_cat, "Skor SKB CAT BKN (Skala 100)", 78.0, "Skala 0 - 100", "Ujian utama berbasis CAT BKN", True, "0.00"),
         (r_skb_non, "Skor SKB Tambahan Non-CAT (Skala 100)", 82.0, "Skala 0 - 100", "Isi 0 jika instansi hanya memakai CAT BKN", True, "0.00"),
-        (r_skb_w, "Bobot SKB Non-CAT (%)", 0.0, "0% - 50%", "0% jika murni CAT; maks 50% (PermenPANRB 18/2026)", True, "0%"),
-        (r_skb_100, "Skor SKB Gabungan (Skala 100)", f"=ROUND(C{r_skb_cat}*(1-C{r_skb_w}) + C{r_skb_non}*C{r_skb_w}, 2)", "Bobot Akhir: 60%", "Gabungan proporsional CAT + Non-CAT", False, "0.00"),
-        (r_final, "NILAI AKHIR INTEGRASI (SKD 40% + SKB 60%)", f"=ROUND(C{r_skd_100}*0.40 + C{r_skb_100}*0.60, 2)", "Skala 0 - 100", "Penentu kelulusan akhir CPNS", False, "0.00"),
+        (r_skb_w, "Bobot SKB Non-CAT (%)", 0.0, "0% - 50%", "0% jika murni CAT; maks 50% (cek aturan/pengumuman 2026)", True, "0%"),
+        (r_skb_100, "Skor SKB Gabungan (Skala 100)", f'=IF(OR(C{r_skb_w}<0,C{r_skb_w}>0.5),"INVALID (0-50%)",C{r_skb_cat}*(1-C{r_skb_w})+C{r_skb_non}*C{r_skb_w})', "Bobot Akhir: 60%", "Tanpa pembulatan antara (tampilan 2 desimal)", False, "0.00"),
+        (r_final, "NILAI AKHIR INTEGRASI (SKD 40% + SKB 60%)", f'=IF(ISNUMBER(C{r_skb_100}),ROUND(C{r_skd_100}*0.40+C{r_skb_100}*0.60,2),"CEK BOBOT NON-CAT")', "Skala 0 - 100", "Pembulatan akhir 1x (tanpa double rounding)", False, "0.00"),
     ]
 
     for r, lbl, val, pg_txt, desc_txt, is_in, n_fmt in calc_defs:
@@ -1702,3 +1712,48 @@ def build_simulasi_sheet_upgraded(wb, global_ranked, scrape_display, col_map_mas
         for c_extra in range(6, 9):
             sim_ws.cell(row=r, column=c_extra).fill = fill_use
             sim_ws.cell(row=r, column=c_extra).border = thin_border
+
+    dv_jalur = DataValidation(
+        type="list",
+        formula1='"UMUM,LULUSAN TERBAIK,DIASPORA,PENYANDANG DISABILITAS,PUTRA/PUTRI PAPUA,DAERAH TERTINGGAL"',
+        allow_blank=False,
+    )
+    dv_jalur.promptTitle = "Pilih Jalur Formasi"
+    dv_jalur.prompt = "Sesuaikan dengan jalur formasi pilihan Anda."
+    sim_ws.add_data_validation(dv_jalur)
+    dv_jalur.add(sim_ws.cell(row=r_jalur, column=3))
+
+    dv_w = DataValidation(
+        type="decimal",
+        operator="between",
+        formula1="0",
+        formula2="0.5",
+        allow_blank=False,
+        errorStyle="stop",
+    )
+    dv_w.errorTitle = "Bobot Non-CAT di luar batas"
+    dv_w.error = "Masukkan bobot antara 0% (0) sampai 50% (0.5)."
+    dv_w.promptTitle = "Bobot SKB Non-CAT"
+    dv_w.prompt = "Isi 0 jika murni CAT; maksimal 0.5 (50%)."
+    sim_ws.add_data_validation(dv_w)
+    dv_w.add(sim_ws.cell(row=r_skb_w, column=3))
+
+    for row_num, lo, hi, lbl_err in (
+        (r_twk, "0", "150", "Skor TWK harus 0 - 150."),
+        (r_tiu, "0", "175", "Skor TIU harus 0 - 175."),
+        (r_tkp, "0", "225", "Skor TKP harus 0 - 225."),
+        (r_skb_cat, "0", "100", "Skor SKB CAT harus 0 - 100."),
+        (r_skb_non, "0", "100", "Skor SKB Non-CAT harus 0 - 100."),
+    ):
+        dv_num = DataValidation(
+            type="decimal",
+            operator="between",
+            formula1=lo,
+            formula2=hi,
+            allow_blank=False,
+            errorStyle="stop",
+        )
+        dv_num.errorTitle = "Nilai di luar rentang"
+        dv_num.error = lbl_err
+        sim_ws.add_data_validation(dv_num)
+        dv_num.add(sim_ws.cell(row=row_num, column=3))
